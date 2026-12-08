@@ -1,0 +1,21 @@
+# Python data pipeline
+data-pipeline/.venv/
+data-pipeline/cache/
+data-pipeline/overlays_cache/
+data-pipeline/climate_cache.json
+__pycache__/
+*.pyc
+*.pyo
+
+# Frontend web app
+web-app/node_modules/
+web-app/dist/
+web-app/.vite/
+
+# Vercel, environment & OS files
+.vercel/
+web-app/.vercel/
+.env
+.env.*
+.DS_Store
+Thumbs.db

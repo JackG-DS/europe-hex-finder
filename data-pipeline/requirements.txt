@@ -1,0 +1,7 @@
+h3>=4.0.0
+geopandas
+shapely
+pandas
+numpy
+requests
+rasterio
