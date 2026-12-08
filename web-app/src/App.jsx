@@ -66,8 +66,22 @@ import {
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
 
 if (typeof window !== 'undefined') {
-  setWorkerUrl(new URL(maplibreWorkerUrl, window.location.href).href);
+  setWorkerUrl(new URL(maplibreWorkerUrl, window.location.origin).href);
 }
+
+const DECK_DEVICE_PROPS = {
+  type: 'webgl',
+  failIfMajorPerformanceCaveat: false,
+};
+
+const DECK_CONTAINER_STYLE = {
+  position: 'absolute',
+  inset: 0,
+  width: '100%',
+  height: '100%',
+};
+
+const DECK_CONTROLLER = { doubleClickZoom: true, touchRotate: true };
 
 const INITIAL_VIEW_STATE = {
   longitude: 5.5,
@@ -224,6 +238,7 @@ export default function App() {
   const [majorCities, setMajorCities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const [mapRenderError, setMapRenderError] = useState(null);
 
   const [mapMode, setMapMode] = useState('match'); // 'match' | 'temp'
   const [actualTempMonth, setActualTempMonth] = useState(
@@ -373,20 +388,74 @@ export default function App() {
 
   // Initialize passive MapLibre GL JS basemap controlled by DeckGL camera
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return undefined;
+    const container = mapContainerRef.current;
+    if (!container || mapRef.current) return undefined;
 
-    const map = new MapLibreMap({
-      container: mapContainerRef.current,
-      style: MAP_STYLE_URL,
-      center: [INITIAL_VIEW_STATE.longitude, INITIAL_VIEW_STATE.latitude],
-      zoom: INITIAL_VIEW_STATE.zoom,
-      pitch: INITIAL_VIEW_STATE.pitch,
-      bearing: INITIAL_VIEW_STATE.bearing,
-      interactive: false,
-      attributionControl: false,
-    });
+    let map;
+    try {
+      map = new MapLibreMap({
+        container,
+        style: MAP_STYLE_URL,
+        center: [INITIAL_VIEW_STATE.longitude, INITIAL_VIEW_STATE.latitude],
+        zoom: INITIAL_VIEW_STATE.zoom,
+        pitch: INITIAL_VIEW_STATE.pitch,
+        bearing: INITIAL_VIEW_STATE.bearing,
+        interactive: false,
+        attributionControl: false,
+        canvasContextAttributes: {
+          antialias: true,
+          failIfMajorPerformanceCaveat: false,
+          preserveDrawingBuffer: false,
+        },
+      });
+    } catch (err) {
+      console.error('MapLibre initialization error:', err);
+      queueMicrotask(() => {
+        setMapRenderError(
+          err?.message || 'Unable to initialize MapLibre WebGL2 basemap.'
+        );
+      });
+      return undefined;
+    }
 
     mapRef.current = map;
+
+    const handleLoad = () => {
+      map.resize();
+    };
+
+    const handleMapError = (event) => {
+      const msg = event?.error?.message || '';
+      const isGpuError = event?.error?.name === 'GPUInitializationError';
+      const isFatalInit =
+        !map.isStyleLoaded() &&
+        /webgl|gpu|worker|style|context|failed to initialize/i.test(msg);
+      if (isGpuError || isFatalInit) {
+        console.error('MapLibre fatal error:', event?.error || event);
+        setMapRenderError(
+          msg || 'MapLibre WebGL2 context failed to initialize.'
+        );
+      }
+    };
+
+    const canvas = map.getCanvas();
+    const handleContextLost = (event) => {
+      event.preventDefault();
+      setMapRenderError(
+        'WebGL graphics context was lost. Waiting for recovery or reload the page.'
+      );
+    };
+    const handleContextRestored = () => {
+      setMapRenderError(null);
+      map.resize();
+    };
+
+    map.on('load', handleLoad);
+    map.on('error', handleMapError);
+    if (canvas) {
+      canvas.addEventListener('webglcontextlost', handleContextLost);
+      canvas.addEventListener('webglcontextrestored', handleContextRestored);
+    }
 
     const handleResize = () => {
       map.resize();
@@ -397,8 +466,26 @@ export default function App() {
     };
     window.addEventListener('resize', handleResize);
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        map.resize();
+      });
+      resizeObserver.observe(container);
+    }
+
     return () => {
       window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+      if (canvas) {
+        canvas.removeEventListener('webglcontextlost', handleContextLost);
+        canvas.removeEventListener(
+          'webglcontextrestored',
+          handleContextRestored
+        );
+      }
+      map.off('load', handleLoad);
+      map.off('error', handleMapError);
       map.remove();
       mapRef.current = null;
     };
@@ -889,6 +976,13 @@ export default function App() {
     setOverlayHoverInfo(null);
   }, []);
 
+  const handleDeckError = useCallback((error) => {
+    console.error('deck.gl WebGL error:', error);
+    setMapRenderError(
+      error?.message || 'deck.gl WebGL2 layer failed to initialize.'
+    );
+  }, []);
+
   const handleDeckHover = useCallback((info) => {
     if (!info?.object) {
       setHoverInfo(null);
@@ -1264,24 +1358,85 @@ export default function App() {
     : null;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 select-none">
+    <div
+      className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
+      style={{ position: 'relative', width: '100vw', height: '100vh' }}
+    >
       {/* MapLibre GL JS Basemap */}
-      <div ref={mapContainerRef} className="absolute inset-0 h-full w-full" />
+      <div
+        ref={mapContainerRef}
+        className="map-canvas-host absolute inset-0 h-full w-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          zIndex: 0,
+        }}
+      />
 
       {/* deck.gl H3, Borders & City Labels Overlay */}
-      <div className="absolute inset-0 h-full w-full">
+      <div
+        className="absolute inset-0 h-full w-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          zIndex: 1,
+        }}
+      >
         <DeckGL
+          width="100%"
+          height="100%"
           viewState={viewState}
           onViewStateChange={handleViewStateChange}
           onHover={handleDeckHover}
-          controller={{ doubleClickZoom: true, touchRotate: true }}
+          onError={handleDeckError}
+          deviceProps={DECK_DEVICE_PROPS}
+          controller={DECK_CONTROLLER}
           layers={layers}
           getCursor={({ isHovering, isDragging }) =>
             isDragging ? 'grabbing' : isHovering ? 'pointer' : 'grab'
           }
-          style={{ position: 'absolute', inset: 0 }}
+          style={DECK_CONTAINER_STYLE}
         />
       </div>
+
+      {/* WebGL / Map Render Diagnostic Banner (shown only on initialization/context error) */}
+      {mapRenderError && (
+        <div
+          role="alert"
+          className="pointer-events-auto absolute top-4 left-1/2 z-30 flex max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border border-rose-500/40 bg-slate-950/95 px-4 py-3 text-xs text-rose-100 shadow-2xl backdrop-blur-xl"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-rose-300">
+              Map WebGL / Renderer Warning
+            </p>
+            <p className="mt-1 break-words text-slate-300">{mapRenderError}</p>
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              Ensure WebGL2 and hardware acceleration are enabled in browser
+              settings, then reload.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/25"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reload page</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMapRenderError(null)}
+            aria-label="Dismiss map error"
+            className="rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Top-Right Collapsible Map Overlays Control Pill */}
       <div

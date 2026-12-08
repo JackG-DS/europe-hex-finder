@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|overlays/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]
