@@ -5,14 +5,13 @@ body,
 #root {
   width: 100%;
   height: 100%;
-  min-height: 100vh;
   margin: 0;
   padding: 0;
   overflow: hidden;
   background-color: #020617;
 }
 
-/* Ensure unlayered MapLibre styles cannot override Tailwind layout or collapse canvas dimensions */
+/* Ensure MapLibre & deck.gl canvases always fill 100% of the viewport in Firefox */
 .map-canvas-host.maplibregl-map {
   position: absolute !important;
   inset: 0;
@@ -22,8 +21,15 @@ body,
 
 .map-canvas-host .maplibregl-canvas-container,
 .map-canvas-host .maplibregl-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+}
+
+#deckgl-wrapper,
+#deckgl-overlay {
+  background: transparent !important;
 }
 
 /* Custom sleek range slider styling for dark-mode UI */

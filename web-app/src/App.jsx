@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { latLngToCell } from 'h3-js';
-import { Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
-import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import DeckGL from '@deck.gl/react';
 import { FlyToInterpolator } from '@deck.gl/core';
@@ -65,13 +64,17 @@ import {
 
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
 
-if (typeof window !== 'undefined') {
-  setWorkerUrl(new URL(maplibreWorkerUrl, window.location.origin).href);
-}
-
 const DECK_DEVICE_PROPS = {
   type: 'webgl',
+  powerPreference: 'default',
   failIfMajorPerformanceCaveat: false,
+  webgl: {
+    alpha: true,
+    antialias: true,
+    powerPreference: 'default',
+    failIfMajorPerformanceCaveat: false,
+    preserveDrawingBuffer: true,
+  },
 };
 
 const DECK_CONTAINER_STYLE = {
@@ -79,6 +82,7 @@ const DECK_CONTAINER_STYLE = {
   inset: 0,
   width: '100%',
   height: '100%',
+  background: 'transparent',
 };
 
 const DECK_CONTROLLER = { doubleClickZoom: true, touchRotate: true };
@@ -391,6 +395,22 @@ export default function App() {
     const container = mapContainerRef.current;
     if (!container || mapRef.current) return undefined;
 
+    const probeCanvas = document.createElement('canvas');
+    const probeGl = probeCanvas.getContext('webgl2', {
+      powerPreference: 'default',
+      failIfMajorPerformanceCaveat: false,
+    });
+    if (!probeGl) {
+      const msg =
+        'WebGL2 is disabled or unavailable in this browser. In Firefox, enable Hardware Acceleration in Settings or verify webgl.disabled is false in about:config.';
+      console.error('WebGL2 preflight check failed:', msg);
+      queueMicrotask(() => {
+        setMapRenderError(msg);
+      });
+      return undefined;
+    }
+    probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+
     let map;
     try {
       map = new MapLibreMap({
@@ -403,9 +423,11 @@ export default function App() {
         interactive: false,
         attributionControl: false,
         canvasContextAttributes: {
-          antialias: true,
+          antialias: false,
+          alpha: true,
+          powerPreference: 'default',
           failIfMajorPerformanceCaveat: false,
-          preserveDrawingBuffer: false,
+          preserveDrawingBuffer: true,
         },
       });
     } catch (err) {
@@ -421,7 +443,10 @@ export default function App() {
     mapRef.current = map;
 
     const handleLoad = () => {
-      map.resize();
+      requestAnimationFrame(() => {
+        map.resize();
+        map.triggerRepaint();
+      });
     };
 
     const handleMapError = (event) => {
@@ -1359,8 +1384,8 @@ export default function App() {
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
-      style={{ position: 'relative', width: '100vw', height: '100vh' }}
+      className="overflow-hidden bg-slate-950 text-slate-100 select-none"
+      style={{ position: 'fixed', inset: 0, width: '100vw', height: '100vh' }}
     >
       {/* MapLibre GL JS Basemap */}
       <div
@@ -1384,6 +1409,7 @@ export default function App() {
           width: '100%',
           height: '100%',
           zIndex: 1,
+          background: 'transparent',
         }}
       >
         <DeckGL
@@ -1415,8 +1441,11 @@ export default function App() {
             </p>
             <p className="mt-1 break-words text-slate-300">{mapRenderError}</p>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              Ensure WebGL2 and hardware acceleration are enabled in browser
-              settings, then reload.
+              In Firefox, check Settings → General → Performance (use hardware
+              acceleration) and verify{' '}
+              <code className="text-slate-200">webgl.disabled</code> is{' '}
+              <code className="text-slate-200">false</code> in{' '}
+              <code className="text-slate-200">about:config</code>, then reload.
             </p>
             <button
               type="button"
