@@ -167,6 +167,35 @@ MONTH_FIELD_NAMES: tuple[str, ...] = (
     "temp_nov",
     "temp_dec",
 )
+TMAX_MONTH_FIELD_NAMES: tuple[str, ...] = (
+    "tmax_jan",
+    "tmax_feb",
+    "tmax_mar",
+    "tmax_apr",
+    "tmax_may",
+    "tmax_jun",
+    "tmax_jul",
+    "tmax_aug",
+    "tmax_sep",
+    "tmax_oct",
+    "tmax_nov",
+    "tmax_dec",
+)
+TMIN_MONTH_FIELD_NAMES: tuple[str, ...] = (
+    "tmin_jan",
+    "tmin_feb",
+    "tmin_mar",
+    "tmin_apr",
+    "tmin_may",
+    "tmin_jun",
+    "tmin_jul",
+    "tmin_aug",
+    "tmin_sep",
+    "tmin_oct",
+    "tmin_nov",
+    "tmin_dec",
+)
+CLIMATE_CACHE_VERSION = 2
 
 # 7 spanning Schengen climate anchors for 1991-2020 EC_Earth3P_HR calibration
 OPEN_METEO_ANCHORS: tuple[tuple[str, float, float], ...] = (
@@ -177,6 +206,24 @@ OPEN_METEO_ANCHORS: tuple[tuple[str, float, float], ...] = (
     ("Berlin", 52.52, 13.41),
     ("Bucharest", 44.43, 26.11),
     ("Helsinki", 60.17, 24.94),
+)
+
+# 20 spanning climate anchors (starting with OPEN_METEO_ANCHORS) for diurnal high/low spreads
+OPEN_METEO_DIURNAL_ANCHORS: tuple[tuple[str, float, float], ...] = (
+    *OPEN_METEO_ANCHORS,
+    ("Reykjavik", 64.15, -21.94),
+    ("Dublin", 53.35, -6.26),
+    ("Lisbon", 38.72, -9.14),
+    ("Madrid", 40.42, -3.70),
+    ("Bourges", 47.08, 2.40),
+    ("Lyon", 45.76, 4.84),
+    ("Munich", 48.14, 11.58),
+    ("Vienna", 48.21, 16.37),
+    ("Athens", 37.98, 23.73),
+    ("Nicosia", 35.19, 33.38),
+    ("Warsaw", 52.23, 21.01),
+    ("Stockholm", 59.33, 18.07),
+    ("Oslo", 59.91, 10.75),
 )
 
 CITY_MIN_POPULATION = 200_000
@@ -490,20 +537,23 @@ def _nearest_point_haversine(
 class OpenMeteoCalibratedClimateProvider:
     """1991-2020 monthly climate normals calibrated via Open-Meteo EC_Earth3P_HR.
 
-    Fetches 1991-2020 daily ``temperature_2m_mean`` for 7 spanning European
-    climate anchors in a single batch from Open-Meteo Climate API (respecting
-    the 600/min and 10k/day free-tier quotas), calibrates WorldClim v2.1 10m
-    monthly rasters via smooth IDW delta interpolation, and caches all
-    hexagon normals incrementally to ``data-pipeline/climate_cache.json``.
+    Fetches 1991-2020 daily ``temperature_2m_mean,temperature_2m_max,temperature_2m_min``
+    for 20 spanning European climate anchors in two batches from Open-Meteo Climate API
+    (respecting the 600/min and 10k/day free-tier quotas), calibrates WorldClim v2.1 10m
+    monthly rasters via smooth IDW delta interpolation, derives monthly daytime highs and
+    overnight lows, and caches all hexagon normals incrementally to
+    ``data-pipeline/climate_cache.json``.
     """
 
     def __init__(
         self,
         cache_path: Path = CLIMATE_CACHE_PATH,
         anchors: tuple[tuple[str, float, float], ...] = OPEN_METEO_ANCHORS,
+        diurnal_anchors: tuple[tuple[str, float, float], ...] = OPEN_METEO_DIURNAL_ANCHORS,
     ) -> None:
         self.cache_path = cache_path
         self.anchors = anchors
+        self.diurnal_anchors = diurnal_anchors
         self.worldclim = WorldClimMonthlyProvider()
 
     def _load_cache_payload(self) -> dict[str, Any] | None:
@@ -513,11 +563,13 @@ class OpenMeteoCalibratedClimateProvider:
             payload = json.loads(self.cache_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
-        if payload.get("version") != 1:
+        if payload.get("version") != CLIMATE_CACHE_VERSION:
             return None
         return payload
 
-    def _cached_anchors_match(self, cached_anchors: Any) -> bool:
+    def _cached_anchors_match(
+        self, cached_anchors: Any, cached_diurnal: Any
+    ) -> bool:
         if not isinstance(cached_anchors, list) or len(cached_anchors) != len(self.anchors):
             return False
         for item, (name, lat, lng) in zip(cached_anchors, self.anchors):
@@ -531,22 +583,32 @@ class OpenMeteoCalibratedClimateProvider:
                 or len(item.get("worldclim_monthly", [])) != 12
             ):
                 return False
+        if not isinstance(cached_diurnal, list) or len(cached_diurnal) != len(self.diurnal_anchors):
+            return False
+        for item, (name, lat, lng) in zip(cached_diurnal, self.diurnal_anchors):
+            if (
+                not isinstance(item, dict)
+                or item.get("name") != name
+                or abs(float(item.get("lat", 999)) - lat) > 1e-3
+                or abs(float(item.get("lng", 999)) - lng) > 1e-3
+                or len(item.get("open_meteo_monthly", [])) != 12
+                or len(item.get("open_meteo_tmax", [])) != 12
+                or len(item.get("open_meteo_tmin", [])) != 12
+            ):
+                return False
         return True
 
-    def _fetch_open_meteo_anchors(self) -> list[list[float]]:
+    def _fetch_open_meteo_batch(
+        self, batch_anchors: tuple[tuple[str, float, float], ...]
+    ) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
         params = {
-            "latitude": ",".join(f"{lat:.4f}" for _, lat, _ in self.anchors),
-            "longitude": ",".join(f"{lng:.4f}" for _, _, lng in self.anchors),
+            "latitude": ",".join(f"{lat:.4f}" for _, lat, _ in batch_anchors),
+            "longitude": ",".join(f"{lng:.4f}" for _, _, lng in batch_anchors),
             "start_date": "1991-01-01",
             "end_date": "2020-12-31",
             "models": "EC_Earth3P_HR",
-            "daily": "temperature_2m_mean",
+            "daily": "temperature_2m_mean,temperature_2m_max,temperature_2m_min",
         }
-        print(
-            f"Fetching 1991-2020 EC_Earth3P_HR climate normals for "
-            f"{len(self.anchors)} European anchors from Open-Meteo ..."
-        )
-
         payload: Any = None
         for attempt in range(3):
             resp = requests.get(
@@ -566,48 +628,102 @@ class OpenMeteoCalibratedClimateProvider:
             break
 
         items = payload if isinstance(payload, list) else [payload]
-        if len(items) != len(self.anchors):
-            raise RuntimeError(f"Expected {len(self.anchors)} Open-Meteo anchor responses, got {len(items)}.")
+        if len(items) != len(batch_anchors):
+            raise RuntimeError(
+                f"Expected {len(batch_anchors)} Open-Meteo anchor responses, got {len(items)}."
+            )
 
-        anchor_monthly: list[list[float]] = []
+        batch_means: list[list[float]] = []
+        batch_maxes: list[list[float]] = []
+        batch_mins: list[list[float]] = []
         for item in items:
             daily = item["daily"]
-            sums = defaultdict(float)
-            counts = defaultdict(int)
-            for dt_str, val in zip(daily["time"], daily["temperature_2m_mean"]):
-                if val is not None:
-                    month_num = int(dt_str[5:7])
-                    sums[month_num] += float(val)
-                    counts[month_num] += 1
-            means = [round(sums[m] / counts[m], 2) for m in range(1, 13)]
-            anchor_monthly.append(means)
+            times = daily["time"]
+            for target_list, daily_key in (
+                (batch_means, "temperature_2m_mean"),
+                (batch_maxes, "temperature_2m_max"),
+                (batch_mins, "temperature_2m_min"),
+            ):
+                sums = defaultdict(float)
+                counts = defaultdict(int)
+                for dt_str, val in zip(times, daily[daily_key]):
+                    if val is not None:
+                        month_num = int(dt_str[5:7])
+                        sums[month_num] += float(val)
+                        counts[month_num] += 1
+                target_list.append([round(sums[m] / counts[m], 2) for m in range(1, 13)])
 
-        return anchor_monthly
+        return batch_means, batch_maxes, batch_mins
 
-    def estimate_monthly_temps_c(self, df: pd.DataFrame) -> np.ndarray:
+    def _fetch_open_meteo_anchors(
+        self,
+    ) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
+        print(
+            f"Fetching 1991-2020 EC_Earth3P_HR daily mean/max/min normals for "
+            f"{len(self.diurnal_anchors)} European anchors from Open-Meteo ..."
+        )
+        all_means: list[list[float]] = []
+        all_maxes: list[list[float]] = []
+        all_mins: list[list[float]] = []
+        batch_size = 10
+        for start in range(0, len(self.diurnal_anchors), batch_size):
+            batch = self.diurnal_anchors[start : start + batch_size]
+            means, maxes, mins = self._fetch_open_meteo_batch(batch)
+            all_means.extend(means)
+            all_maxes.extend(maxes)
+            all_mins.extend(mins)
+            if start + batch_size < len(self.diurnal_anchors):
+                time.sleep(1.0)
+        return all_means, all_maxes, all_mins
+
+    @staticmethod
+    def _has_complete_cached_entry(entry: Any) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        required = (
+            *MONTH_FIELD_NAMES,
+            *TMAX_MONTH_FIELD_NAMES,
+            *TMIN_MONTH_FIELD_NAMES,
+            "coldest_month_low_c",
+            "warmest_month_high_c",
+        )
+        return all(key in entry for key in required)
+
+    def estimate_monthly_climate_c(
+        self, df: pd.DataFrame
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         payload = self._load_cache_payload()
         hex_map: dict[str, dict[str, float]] = (
             dict(payload.get("hexes", {})) if payload is not None else {}
         )
 
         hex_ids = df["hex"].astype(str).tolist()
-        missing_mask = np.array([h not in hex_map for h in hex_ids], dtype=bool)
+        missing_mask = np.array(
+            [not self._has_complete_cached_entry(hex_map.get(h)) for h in hex_ids],
+            dtype=bool,
+        )
         if not np.any(missing_mask):
-            rows = [
-                [float(hex_map[h][field]) for field in MONTH_FIELD_NAMES]
-                for h in hex_ids
-            ]
+            means = [[float(hex_map[h][field]) for field in MONTH_FIELD_NAMES] for h in hex_ids]
+            maxes = [[float(hex_map[h][field]) for field in TMAX_MONTH_FIELD_NAMES] for h in hex_ids]
+            mins = [[float(hex_map[h][field]) for field in TMIN_MONTH_FIELD_NAMES] for h in hex_ids]
             print(
-                f"Using cached 1991-2020 monthly climate normals from "
-                f"{self.cache_path.name} ({len(rows):,} hexes)."
+                f"Using cached 1991-2020 monthly climate normals (mean/high/low) from "
+                f"{self.cache_path.name} ({len(means):,} hexes)."
             )
-            return np.array(rows, dtype=np.float64)
+            return (
+                np.array(means, dtype=np.float64),
+                np.array(maxes, dtype=np.float64),
+                np.array(mins, dtype=np.float64),
+            )
 
         reused_count = int(np.sum(~missing_mask))
         missing_df = df.loc[missing_mask].reset_index(drop=True)
 
-        if payload is not None and self._cached_anchors_match(payload.get("anchors")):
+        if payload is not None and self._cached_anchors_match(
+            payload.get("anchors"), payload.get("diurnal_anchors")
+        ):
             cached_anchors = payload["anchors"]
+            cached_diurnal = payload["diurnal_anchors"]
             om_anchor_monthly = np.array(
                 [a["open_meteo_monthly"] for a in cached_anchors], dtype=np.float64
             )
@@ -617,12 +733,25 @@ class OpenMeteoCalibratedClimateProvider:
             anchor_deltas = np.array(
                 [a["delta_monthly"] for a in cached_anchors], dtype=np.float64
             )
+            om_diurnal_mean = np.array(
+                [a["open_meteo_monthly"] for a in cached_diurnal], dtype=np.float64
+            )
+            om_diurnal_max = np.array(
+                [a["open_meteo_tmax"] for a in cached_diurnal], dtype=np.float64
+            )
+            om_diurnal_min = np.array(
+                [a["open_meteo_tmin"] for a in cached_diurnal], dtype=np.float64
+            )
             print(
-                f"Reusing {reused_count:,} cached hex normals and {len(cached_anchors)} "
+                f"Reusing {reused_count:,} cached hex normals and {len(cached_diurnal)} "
                 f"Open-Meteo anchors; calibrating {len(missing_df):,} new hexes ..."
             )
         else:
-            om_anchor_monthly = np.array(self._fetch_open_meteo_anchors(), dtype=np.float64)
+            raw_means, raw_maxes, raw_mins = self._fetch_open_meteo_anchors()
+            om_diurnal_mean = np.array(raw_means, dtype=np.float64)
+            om_diurnal_max = np.array(raw_maxes, dtype=np.float64)
+            om_diurnal_min = np.array(raw_mins, dtype=np.float64)
+            om_anchor_monthly = om_diurnal_mean[: len(self.anchors)]
             anchor_df = pd.DataFrame(
                 [
                     {
@@ -646,22 +775,58 @@ class OpenMeteoCalibratedClimateProvider:
         weights = weights / np.sum(weights, axis=1, keepdims=True)
         hex_deltas = weights @ anchor_deltas
 
-        calibrated_missing = np.round(wc_missing_monthly + hex_deltas, 1)
+        diurnal_lats = np.array([lat for _, lat, _ in self.diurnal_anchors], dtype=np.float64)
+        diurnal_lngs = np.array([lng for _, _, lng in self.diurnal_anchors], dtype=np.float64)
+        d_diurnal = _haversine_matrix_km(missing_df, diurnal_lats, diurnal_lngs)
+        w_diurnal = 1.0 / (d_diurnal + 90.0) ** 2
+        w_diurnal = w_diurnal / np.sum(w_diurnal, axis=1, keepdims=True)
 
-        for hex_id, row in zip(missing_df["hex"].astype(str), calibrated_missing):
-            vals = [round(float(v), 1) for v in row]
-            t_min = round(min(vals), 1)
-            t_max = round(max(vals), 1)
-            entry = {field: val for field, val in zip(MONTH_FIELD_NAMES, vals)}
+        anchor_high_rise = np.maximum(om_diurnal_max - om_diurnal_mean, 1.0)
+        anchor_low_drop = np.maximum(om_diurnal_mean - om_diurnal_min, 1.0)
+        coast_km = missing_df["coast_km"].to_numpy(dtype=np.float64)[:, None]
+        station_scale = 1.06 + 0.14 * np.clip(coast_km / 120.0, 0.0, 1.0)
+        hex_high_rise = (w_diurnal @ anchor_high_rise) * station_scale
+        hex_low_drop = (w_diurnal @ anchor_low_drop) * (0.97 * station_scale)
+
+        calibrated_missing = np.round(wc_missing_monthly + hex_deltas, 1)
+        calibrated_tmax = np.round(
+            np.maximum(calibrated_missing + hex_high_rise, calibrated_missing + 0.8), 1
+        )
+        calibrated_tmin = np.round(
+            np.minimum(calibrated_missing - hex_low_drop, calibrated_missing - 0.8), 1
+        )
+
+        for hex_id, row_mean, row_tmax, row_tmin in zip(
+            missing_df["hex"].astype(str),
+            calibrated_missing,
+            calibrated_tmax,
+            calibrated_tmin,
+        ):
+            vals = [round(float(v), 1) for v in row_mean]
+            tmax_vals = [round(float(v), 1) for v in row_tmax]
+            tmin_vals = [round(float(v), 1) for v in row_tmin]
+            coldest_idx = min(range(12), key=lambda i: vals[i])
+            warmest_idx = max(range(12), key=lambda i: vals[i])
+            t_min = vals[coldest_idx]
+            t_max = vals[warmest_idx]
+            entry: dict[str, float] = {}
+            for field, val in zip(MONTH_FIELD_NAMES, vals):
+                entry[field] = val
+            for field, val in zip(TMAX_MONTH_FIELD_NAMES, tmax_vals):
+                entry[field] = val
+            for field, val in zip(TMIN_MONTH_FIELD_NAMES, tmin_vals):
+                entry[field] = val
             entry["temp_min_month"] = t_min
             entry["temp_max_month"] = t_max
             entry["temp_swing"] = round(t_max - t_min, 1)
             entry["avg_temp_c"] = round(float(np.mean(vals)), 1)
+            entry["coldest_month_low_c"] = tmin_vals[coldest_idx]
+            entry["warmest_month_high_c"] = tmax_vals[warmest_idx]
             hex_map[hex_id] = entry
 
         cache_payload = {
-            "version": 1,
-            "source": "Open-Meteo EC_Earth3P_HR (1991-2020) calibrated WorldClim 2.1 10m",
+            "version": CLIMATE_CACHE_VERSION,
+            "source": "Open-Meteo EC_Earth3P_HR (1991-2020) mean/max/min calibrated WorldClim 2.1 10m",
             "anchors": [
                 {
                     "name": name,
@@ -675,6 +840,22 @@ class OpenMeteoCalibratedClimateProvider:
                     self.anchors, om_anchor_monthly, wc_anchor_monthly, anchor_deltas
                 )
             ],
+            "diurnal_anchors": [
+                {
+                    "name": name,
+                    "lat": lat,
+                    "lng": lng,
+                    "open_meteo_monthly": [round(float(x), 2) for x in om_mean_row],
+                    "open_meteo_tmax": [round(float(x), 2) for x in om_max_row],
+                    "open_meteo_tmin": [round(float(x), 2) for x in om_min_row],
+                }
+                for (name, lat, lng), om_mean_row, om_max_row, om_min_row in zip(
+                    self.diurnal_anchors,
+                    om_diurnal_mean,
+                    om_diurnal_max,
+                    om_diurnal_min,
+                )
+            ],
             "hexes": hex_map,
         }
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -683,15 +864,21 @@ class OpenMeteoCalibratedClimateProvider:
             encoding="utf-8",
         )
         print(
-            f"Saved 1991-2020 calibrated climate normals to {self.cache_path} "
+            f"Saved 1991-2020 calibrated climate normals (mean/high/low) to {self.cache_path} "
             f"({len(hex_map):,} total cached hexes, {self.cache_path.stat().st_size:,} bytes)."
         )
 
-        rows = [
-            [float(hex_map[h][field]) for field in MONTH_FIELD_NAMES]
-            for h in hex_ids
-        ]
-        return np.array(rows, dtype=np.float64)
+        means = [[float(hex_map[h][field]) for field in MONTH_FIELD_NAMES] for h in hex_ids]
+        maxes = [[float(hex_map[h][field]) for field in TMAX_MONTH_FIELD_NAMES] for h in hex_ids]
+        mins = [[float(hex_map[h][field]) for field in TMIN_MONTH_FIELD_NAMES] for h in hex_ids]
+        return (
+            np.array(means, dtype=np.float64),
+            np.array(maxes, dtype=np.float64),
+            np.array(mins, dtype=np.float64),
+        )
+
+    def estimate_monthly_temps_c(self, df: pd.DataFrame) -> np.ndarray:
+        return self.estimate_monthly_climate_c(df)[0]
 
 
 class WorldClimSunshineProvider:
@@ -2862,16 +3049,37 @@ def run_pipeline(
         df, hsr_geojson_path=OVERLAYS_OUTPUT_DIR / "hsr_lines.geojson"
     )
 
-    monthly_temps = climate.estimate_monthly_temps_c(df)
+    if hasattr(climate, "estimate_monthly_climate_c"):
+        monthly_temps, monthly_tmax, monthly_tmin = climate.estimate_monthly_climate_c(df)
+    else:
+        monthly_temps = climate.estimate_monthly_temps_c(df)
+        monthly_tmax = np.round(monthly_temps + 4.5, 1)
+        monthly_tmin = np.round(monthly_temps - 4.0, 1)
+
     df["monthly_temps"] = [
         [round(float(val), 1) for val in row] for row in monthly_temps
     ]
+    df["monthly_tmax_c"] = [
+        [round(float(val), 1) for val in row] for row in monthly_tmax
+    ]
+    df["monthly_tmin_c"] = [
+        [round(float(val), 1) for val in row] for row in monthly_tmin
+    ]
     for m_idx, field_name in enumerate(MONTH_FIELD_NAMES):
         df[field_name] = np.round(monthly_temps[:, m_idx], 1)
+    for m_idx, field_name in enumerate(TMAX_MONTH_FIELD_NAMES):
+        df[field_name] = np.round(monthly_tmax[:, m_idx], 1)
+    for m_idx, field_name in enumerate(TMIN_MONTH_FIELD_NAMES):
+        df[field_name] = np.round(monthly_tmin[:, m_idx], 1)
 
+    coldest_idx = np.argmin(monthly_temps, axis=1)
+    warmest_idx = np.argmax(monthly_temps, axis=1)
+    row_indices = np.arange(len(df))
     df["avg_temp_c"] = np.round(np.mean(monthly_temps, axis=1), 1)
     df["temp_min_month"] = np.round(np.min(monthly_temps, axis=1), 1)
     df["temp_max_month"] = np.round(np.max(monthly_temps, axis=1), 1)
+    df["coldest_month_low_c"] = np.round(monthly_tmin[row_indices, coldest_idx], 1)
+    df["warmest_month_high_c"] = np.round(monthly_tmax[row_indices, warmest_idx], 1)
     df["temp_swing"] = np.round(df["temp_max_month"] - df["temp_min_month"], 1)
     df["sunshine_hours"] = sunshine.estimate_sunshine_hours(df)
 
@@ -2900,10 +3108,16 @@ def run_pipeline(
         "nearest_hsr",
         "avg_temp_c",
         *MONTH_FIELD_NAMES,
+        *TMAX_MONTH_FIELD_NAMES,
+        *TMIN_MONTH_FIELD_NAMES,
         "temp_min_month",
         "temp_max_month",
+        "coldest_month_low_c",
+        "warmest_month_high_c",
         "temp_swing",
         "monthly_temps",
+        "monthly_tmax_c",
+        "monthly_tmin_c",
         "sunshine_hours",
         "cost_index",
         "rent_1br_eur",
@@ -2939,6 +3153,8 @@ def run_pipeline(
         "avg_temp_c",
         "temp_min_month",
         "temp_max_month",
+        "coldest_month_low_c",
+        "warmest_month_high_c",
         "temp_swing",
         "sunshine_hours",
         "cost_index",

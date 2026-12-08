@@ -311,6 +311,10 @@ export function getSeasonalExtremes(hex) {
 
   const minTempC = hex.temp_min_month ?? temps[minMonthIdx] ?? hex.avg_temp_c;
   const maxTempC = hex.temp_max_month ?? temps[maxMonthIdx] ?? hex.avg_temp_c;
+  const coldestLowC =
+    hex.coldest_month_low_c ?? hex.monthly_tmin_c?.[minMonthIdx] ?? null;
+  const warmestHighC =
+    hex.warmest_month_high_c ?? hex.monthly_tmax_c?.[maxMonthIdx] ?? null;
   const swingC = hex.temp_swing ?? Math.max(0, maxTempC - minTempC);
 
   let swingLabel = 'High seasonal contrast';
@@ -323,6 +327,8 @@ export function getSeasonalExtremes(hex) {
   return {
     minTempC,
     maxTempC,
+    coldestLowC,
+    warmestHighC,
     minMonthIdx,
     maxMonthIdx,
     swingC,

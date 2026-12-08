@@ -1353,8 +1353,8 @@ export default function App() {
     if (!hoverInfo) return undefined;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const width = 336;
-    const height = 524;
+    const width = 364;
+    const height = 564;
     const left = Math.min(Math.max(12, hoverInfo.x + 16), vw - width - 12);
     const top = Math.min(Math.max(12, hoverInfo.y + 16), vh - height - 12);
     return { left: `${left}px`, top: `${top}px` };
@@ -1380,6 +1380,12 @@ export default function App() {
   const inspectedMonthTempC = hoverInfo?.object
     ? (hoverInfo.object.monthly_temps?.[actualTempMonth] ??
       hoverInfo.object.avg_temp_c)
+    : null;
+  const inspectedMonthLowC = hoverInfo?.object
+    ? (hoverInfo.object.monthly_tmin_c?.[actualTempMonth] ?? null)
+    : null;
+  const inspectedMonthHighC = hoverInfo?.object
+    ? (hoverInfo.object.monthly_tmax_c?.[actualTempMonth] ?? null)
     : null;
 
   return (
@@ -2589,7 +2595,7 @@ export default function App() {
       {hoverInfo?.object && (
         <div
           style={tooltipStyle}
-          className="pointer-events-none absolute z-30 w-[336px] rounded-xl border border-slate-700/80 bg-slate-950/94 p-3.5 text-xs shadow-2xl backdrop-blur-xl"
+          className="pointer-events-none absolute z-30 w-[364px] rounded-xl border border-slate-700/80 bg-slate-950/94 p-3.5 text-xs shadow-2xl backdrop-blur-xl"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -2631,34 +2637,45 @@ export default function App() {
           </div>
 
           {/* Separated Climate Match, Housing Match & Optional Inspected Month Temperature */}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md border border-teal-500/30 bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
-                <span>Climate:</span>
-                <span className="tabular-nums">
-                  {Math.round(hoverInfo.object.climateScore * 100)}%
+          <div className="mt-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-md border border-teal-500/30 bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
+                  <span>Climate:</span>
+                  <span className="tabular-nums">
+                    {Math.round(hoverInfo.object.climateScore * 100)}%
+                  </span>
                 </span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
-                <span>Housing:</span>
-                <span className="tabular-nums">
-                  {Math.round((hoverInfo.object.housingScore ?? 0) * 100)}%
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  <span>Housing:</span>
+                  <span className="tabular-nums">
+                    {Math.round((hoverInfo.object.housingScore ?? 0) * 100)}%
+                  </span>
                 </span>
-              </span>
-            </div>
+              </div>
 
-            {mapMode === 'temp' && inspectedMonthTempC !== null ? (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-200">
-                <span>{MONTH_LABELS[actualTempMonth]}:</span>
-                <span>{formatTemp(inspectedMonthTempC, tempUnit)}</span>
-              </span>
-            ) : (
               <span className="text-[11px] tabular-nums text-slate-400">
                 Mean:{' '}
                 <span className="font-semibold text-slate-200">
                   {formatTemp(hoverInfo.object.avg_temp_c, tempUnit)}
                 </span>
               </span>
+            </div>
+
+            {mapMode === 'temp' && inspectedMonthTempC !== null && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold tabular-nums text-amber-200">
+                <span>
+                  {MONTH_LABELS[actualTempMonth]}:{' '}
+                  {formatTemp(inspectedMonthTempC, tempUnit)} avg
+                </span>
+                {inspectedMonthLowC !== null &&
+                  inspectedMonthHighC !== null && (
+                    <span className="font-medium text-amber-100/90">
+                      (Low {formatTemp(inspectedMonthLowC, tempUnit)} / High{' '}
+                      {formatTemp(inspectedMonthHighC, tempUnit)})
+                    </span>
+                  )}
+              </div>
             )}
           </div>
 
@@ -2742,21 +2759,49 @@ export default function App() {
           {/* Seasonal Climate Facts */}
           <dl className="mt-2.5 space-y-1 rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-400">Coldest Month</dt>
-              <dd className="font-semibold tabular-nums text-sky-300">
+              <dt className="shrink-0 text-slate-400">Coldest Month</dt>
+              <dd className="text-right font-semibold tabular-nums text-sky-300">
                 {MONTH_LABELS[hoverInfo.object.extremes.minMonthIdx]}:{' '}
-                {formatTemp(hoverInfo.object.extremes.minTempC, tempUnit)}
+                {formatTemp(hoverInfo.object.extremes.minTempC, tempUnit)} avg
+                {hoverInfo.object.extremes.coldestLowC !== null && (
+                  <span className="font-normal text-sky-200/80">
+                    {' '}
+                    (lows ~
+                    {formatTemp(
+                      hoverInfo.object.extremes.coldestLowC,
+                      tempUnit
+                    )}
+                    )
+                  </span>
+                )}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <dt className="text-slate-400">Warmest Month</dt>
-              <dd className="font-semibold tabular-nums text-amber-300">
+              <dt className="shrink-0 text-slate-400">Warmest Month</dt>
+              <dd className="text-right font-semibold tabular-nums text-amber-300">
                 {MONTH_LABELS[hoverInfo.object.extremes.maxMonthIdx]}:{' '}
-                {formatTemp(hoverInfo.object.extremes.maxTempC, tempUnit)}
+                {formatTemp(hoverInfo.object.extremes.maxTempC, tempUnit)} avg
+                {hoverInfo.object.extremes.warmestHighC !== null && (
+                  <span className="font-normal text-amber-200/80">
+                    {' '}
+                    (highs ~
+                    {formatTemp(
+                      hoverInfo.object.extremes.warmestHighC,
+                      tempUnit
+                    )}
+                    )
+                  </span>
+                )}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-slate-800/70 pt-1">
-              <dt className="text-slate-400">Seasonal Swing</dt>
+              <dt className="shrink-0 text-slate-400">Annual Mean</dt>
+              <dd className="text-right font-medium tabular-nums text-slate-100">
+                Mean: {formatTemp(hoverInfo.object.avg_temp_c, tempUnit)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="shrink-0 text-slate-400">Seasonal Swing</dt>
               <dd className="text-right font-medium tabular-nums text-slate-100">
                 {formatTempDelta(hoverInfo.object.extremes.swingC, tempUnit)}{' '}
                 swing —{' '}
