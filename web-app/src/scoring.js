@@ -72,44 +72,112 @@ export const DEFAULT_WEIGHTS = {
   english: 50,
 };
 
+export const ZERO_WEIGHTS = {
+  temp: 0,
+  cost: 0,
+  airport: 0,
+  coast: 0,
+  hsr: 0,
+  internet: 0,
+  sunshine: 0,
+  tax: 0,
+  english: 0,
+};
+
 export const EUR_TO_USD = 1.09;
+export const DEFAULT_BEDROOMS = '1br';
+export const BEDROOM_PRICE_SCALE = 1.4;
 export const DEFAULT_HOUSING_MODE = 'rent';
 export const DEFAULT_CURRENCY = 'EUR';
 export const DEFAULT_HOUSING_WEIGHT = 80;
 
 export const HOUSING_TARGET_CONFIG = {
-  rent: {
-    EUR: { min: 500, max: 3000, step: 50, domStep: 50, defaultPrice: 1100 },
-    USD: { min: 550, max: 3300, step: 50, domStep: 50, defaultPrice: 1200 },
-  },
-  buy: {
-    EUR: {
-      min: 80000,
-      max: 650000,
-      step: 10000,
-      domStep: 10000,
-      defaultPrice: 220000,
+  '1br': {
+    rent: {
+      EUR: { min: 500, max: 3000, step: 50, domStep: 50, defaultPrice: 1100 },
+      USD: { min: 550, max: 3300, step: 50, domStep: 50, defaultPrice: 1200 },
     },
-    USD: {
-      min: 85000,
-      max: 710000,
-      step: 10000,
-      domStep: 5000,
-      defaultPrice: 240000,
+    buy: {
+      EUR: {
+        min: 80000,
+        max: 650000,
+        step: 10000,
+        domStep: 10000,
+        defaultPrice: 220000,
+      },
+      USD: {
+        min: 85000,
+        max: 710000,
+        step: 10000,
+        domStep: 5000,
+        defaultPrice: 240000,
+      },
+    },
+  },
+  '2br': {
+    rent: {
+      EUR: { min: 650, max: 4500, step: 50, domStep: 50, defaultPrice: 1550 },
+      USD: { min: 700, max: 4900, step: 50, domStep: 50, defaultPrice: 1700 },
+    },
+    buy: {
+      EUR: {
+        min: 110000,
+        max: 950000,
+        step: 10000,
+        domStep: 10000,
+        defaultPrice: 310000,
+      },
+      USD: {
+        min: 120000,
+        max: 1040000,
+        step: 10000,
+        domStep: 10000,
+        defaultPrice: 340000,
+      },
     },
   },
 };
+
+export function getHexHousingEur(
+  hex,
+  bedrooms = DEFAULT_BEDROOMS,
+  housingMode = DEFAULT_HOUSING_MODE
+) {
+  if (!hex) return null;
+  if (bedrooms === '2br') {
+    return housingMode === 'buy' ? hex.buy_2br_eur : hex.rent_2br_eur;
+  }
+  return housingMode === 'buy' ? hex.buy_1br_eur : hex.rent_1br_eur;
+}
 
 export function convertTargetCurrency(
   amount,
   fromCurrency,
   toCurrency,
-  housingMode
+  housingMode,
+  bedrooms = DEFAULT_BEDROOMS
 ) {
   if (fromCurrency === toCurrency) return amount;
-  const nextCfg = HOUSING_TARGET_CONFIG[housingMode][toCurrency];
+  const nextCfg = HOUSING_TARGET_CONFIG[bedrooms][housingMode][toCurrency];
   const raw =
     toCurrency === 'USD' ? amount * EUR_TO_USD : amount / EUR_TO_USD;
+  const stepped = Math.round(raw / nextCfg.step) * nextCfg.step;
+  return Math.min(nextCfg.max, Math.max(nextCfg.min, stepped));
+}
+
+export function convertTargetBedrooms(
+  amount,
+  fromBedrooms,
+  toBedrooms,
+  housingMode,
+  currency
+) {
+  if (fromBedrooms === toBedrooms) return amount;
+  const nextCfg = HOUSING_TARGET_CONFIG[toBedrooms][housingMode][currency];
+  const raw =
+    toBedrooms === '2br'
+      ? amount * BEDROOM_PRICE_SCALE
+      : amount / BEDROOM_PRICE_SCALE;
   const stepped = Math.round(raw / nextCfg.step) * nextCfg.step;
   return Math.min(nextCfg.max, Math.max(nextCfg.min, stepped));
 }
@@ -175,9 +243,15 @@ export function formatHexHousingDualPrice(
  * - ratio === +0.20 (20% above target): ~0.36
  * - ratio >= +0.40 (40%+ above target): <= 0.09 (fades into slate gray)
  */
-export function computeHousingScore(hex, housingMode, currency, targetPrice) {
+export function computeHousingScore(
+  hex,
+  housingMode,
+  currency,
+  targetPrice,
+  bedrooms = DEFAULT_BEDROOMS
+) {
   const targetEur = currency === 'USD' ? targetPrice / EUR_TO_USD : targetPrice;
-  const cost = housingMode === 'buy' ? hex.buy_1br_eur : hex.rent_1br_eur;
+  const cost = getHexHousingEur(hex, bedrooms, housingMode);
   if (
     !Number.isFinite(cost) ||
     !Number.isFinite(targetEur) ||
@@ -249,17 +323,19 @@ export function computeMatchScore(
     stabilityWeight
   );
 
+  const bedrooms = housingOptions.bedrooms || DEFAULT_BEDROOMS;
   const housingMode = housingOptions.mode || DEFAULT_HOUSING_MODE;
   const currency = housingOptions.currency || DEFAULT_CURRENCY;
   const targetPrice =
     housingOptions.targetPrice ??
-    HOUSING_TARGET_CONFIG[housingMode][currency].defaultPrice;
+    HOUSING_TARGET_CONFIG[bedrooms][housingMode][currency].defaultPrice;
   const housingWeight = housingOptions.weight ?? 0;
   const housingScore = computeHousingScore(
     hex,
     housingMode,
     currency,
-    targetPrice
+    targetPrice,
+    bedrooms
   );
 
   const totalWeight =

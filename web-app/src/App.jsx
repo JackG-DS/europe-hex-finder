@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_ACTUAL_TEMP_MONTH,
+  DEFAULT_BEDROOMS,
   DEFAULT_COMFORT_MAX_C,
   DEFAULT_COMFORT_MIN_C,
   DEFAULT_CURRENCY,
@@ -44,7 +45,9 @@ import {
   HOUSING_TARGET_CONFIG,
   MONTH_FULL_NAMES,
   MONTH_LABELS,
+  ZERO_WEIGHTS,
   computeMatchScore,
+  convertTargetBedrooms,
   convertTargetCurrency,
   formatCurrencyAmount,
   formatHexHousingDualPrice,
@@ -52,6 +55,7 @@ import {
   formatScoreBadgeClasses,
   formatTemp,
   formatTempDelta,
+  getHexHousingEur,
   getSeasonalExtremes,
   getTopFiveRegions,
   getVisibleCityLabels,
@@ -292,10 +296,13 @@ export default function App() {
   const [stabilityWeight, setStabilityWeight] = useState(
     DEFAULT_STABILITY_WEIGHT
   );
+  const [bedrooms, setBedrooms] = useState(DEFAULT_BEDROOMS);
   const [housingMode, setHousingMode] = useState(DEFAULT_HOUSING_MODE);
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
   const [targetPrice, setTargetPrice] = useState(
-    HOUSING_TARGET_CONFIG[DEFAULT_HOUSING_MODE][DEFAULT_CURRENCY].defaultPrice
+    HOUSING_TARGET_CONFIG[DEFAULT_BEDROOMS][DEFAULT_HOUSING_MODE][
+      DEFAULT_CURRENCY
+    ].defaultPrice
   );
   const [housingWeight, setHousingWeight] = useState(DEFAULT_HOUSING_WEIGHT);
   const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
@@ -616,6 +623,7 @@ export default function App() {
   const scoredHexes = useMemo(() => {
     if (!rawHexes.length) return [];
     const housingOptions = {
+      bedrooms,
       mode: housingMode,
       currency,
       targetPrice,
@@ -647,6 +655,7 @@ export default function App() {
     comfortMinC,
     comfortMaxC,
     stabilityWeight,
+    bedrooms,
     housingMode,
     currency,
     targetPrice,
@@ -943,27 +952,53 @@ export default function App() {
     });
   }, [isMobile]);
 
+  const zeroAllFilters = useCallback(() => {
+    setWeights(ZERO_WEIGHTS);
+    setHousingWeight(0);
+  }, []);
+
   const resetPreferences = useCallback(() => {
     setWeights(DEFAULT_WEIGHTS);
     setComfortMinC(DEFAULT_COMFORT_MIN_C);
     setComfortMaxC(DEFAULT_COMFORT_MAX_C);
     setStabilityWeight(DEFAULT_STABILITY_WEIGHT);
+    setBedrooms(DEFAULT_BEDROOMS);
     setHousingMode(DEFAULT_HOUSING_MODE);
     setCurrency(DEFAULT_CURRENCY);
     setTargetPrice(
-      HOUSING_TARGET_CONFIG[DEFAULT_HOUSING_MODE][DEFAULT_CURRENCY]
-        .defaultPrice
+      HOUSING_TARGET_CONFIG[DEFAULT_BEDROOMS][DEFAULT_HOUSING_MODE][
+        DEFAULT_CURRENCY
+      ].defaultPrice
     );
     setHousingWeight(DEFAULT_HOUSING_WEIGHT);
   }, []);
+
+  const handleBedroomsChange = useCallback(
+    (nextBedrooms) => {
+      if (nextBedrooms === bedrooms) return;
+      setBedrooms(nextBedrooms);
+      setTargetPrice((prev) =>
+        convertTargetBedrooms(
+          prev,
+          bedrooms,
+          nextBedrooms,
+          housingMode,
+          currency
+        )
+      );
+    },
+    [bedrooms, housingMode, currency]
+  );
 
   const handleHousingModeChange = useCallback(
     (nextMode) => {
       if (nextMode === housingMode) return;
       setHousingMode(nextMode);
-      setTargetPrice(HOUSING_TARGET_CONFIG[nextMode][currency].defaultPrice);
+      setTargetPrice(
+        HOUSING_TARGET_CONFIG[bedrooms][nextMode][currency].defaultPrice
+      );
     },
-    [housingMode, currency]
+    [bedrooms, housingMode, currency]
   );
 
   const handleCurrencyChange = useCallback(
@@ -971,10 +1006,16 @@ export default function App() {
       if (nextCurrency === currency) return;
       setCurrency(nextCurrency);
       setTargetPrice((prev) =>
-        convertTargetCurrency(prev, currency, nextCurrency, housingMode)
+        convertTargetCurrency(
+          prev,
+          currency,
+          nextCurrency,
+          housingMode,
+          bedrooms
+        )
       );
     },
-    [currency, housingMode]
+    [currency, housingMode, bedrooms]
   );
 
   const updateWeight = useCallback((key, val) => {
@@ -1009,7 +1050,10 @@ export default function App() {
     weights.english +
     housingWeight;
 
-  const activeTargetConfig = HOUSING_TARGET_CONFIG[housingMode][currency];
+  const activeTargetConfig =
+    HOUSING_TARGET_CONFIG[bedrooms][housingMode][currency];
+  const bedroomLabel = bedrooms === '2br' ? '2BR' : '1BR';
+  const bedroomTitle = bedrooms === '2br' ? '2-Bedroom' : '1-Bedroom';
   const midTargetTick =
     Math.round(
       (activeTargetConfig.min + activeTargetConfig.max) /
@@ -1136,7 +1180,9 @@ export default function App() {
         getFillColor: (d) =>
           mapMode === 'temp'
             ? tempToRgba(d.monthly_temps?.[actualTempMonth] ?? d.avg_temp_c)
-            : matchScoreToRgba(d.matchScore),
+            : totalWeight <= 0
+              ? [71, 85, 105, 64]
+              : matchScoreToRgba(d.matchScore),
         getLineColor: (d) =>
           d.hex === selectedHexId
             ? [255, 255, 255, 255]
@@ -1155,10 +1201,12 @@ export default function App() {
             comfortMinC,
             comfortMaxC,
             stabilityWeight,
+            bedrooms,
             housingMode,
             currency,
             targetPrice,
             housingWeight,
+            totalWeight,
             selectedCountryIso3,
           ],
           getLineColor: [
@@ -1168,10 +1216,12 @@ export default function App() {
             comfortMinC,
             comfortMaxC,
             stabilityWeight,
+            bedrooms,
             housingMode,
             currency,
             targetPrice,
             housingWeight,
+            totalWeight,
             selectedCountryIso3,
           ],
           getLineWidth: [selectedHexId],
@@ -1401,10 +1451,12 @@ export default function App() {
     comfortMinC,
     comfortMaxC,
     stabilityWeight,
+    bedrooms,
     housingMode,
     currency,
     targetPrice,
     housingWeight,
+    totalWeight,
     selectedCountryIso3,
     selectedHexId,
     isMobile,
@@ -2025,6 +2077,32 @@ export default function App() {
                 <span>Borders</span>
               </button>
             </div>
+
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <button
+                id="zero-all-filters-btn"
+                type="button"
+                onClick={zeroAllFilters}
+                aria-pressed={totalWeight === 0}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  totalWeight === 0
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Zero All Filters</span>
+              </button>
+              <button
+                id="reset-defaults-btn"
+                type="button"
+                onClick={resetPreferences}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Reset Defaults</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -2034,6 +2112,15 @@ export default function App() {
                 : 'contents'
             }
           >
+
+          {totalWeight === 0 && (
+            <p
+              id="zero-filters-banner"
+              className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-200"
+            >
+              All filters zeroed — raise any slider below to isolate that factor.
+            </p>
+          )}
 
           {/* Section 1: Search & Country Filter (Collapsible) */}
           <section className="mt-3 rounded-xl border border-slate-800/90 bg-slate-900/65 p-3">
@@ -2219,11 +2306,10 @@ export default function App() {
                         <span>{Math.round(focusedHex.airportMi)} mi air</span>
                         <span>·</span>
                         <span className="font-semibold text-emerald-300">
+                          {bedroomLabel}{' '}
                           {housingMode === 'buy' ? 'Buy' : 'Rent'}{' '}
                           {formatHexHousingPrice(
-                            housingMode === 'buy'
-                              ? focusedHex.buy_1br_eur
-                              : focusedHex.rent_1br_eur,
+                            getHexHousingEur(focusedHex, bedrooms, housingMode),
                             currency,
                             housingMode,
                             { compact: housingMode === 'buy' }
@@ -2402,7 +2488,7 @@ export default function App() {
             )}
           </section>
 
-          {/* Section 3: 1-Bedroom Housing Cost (Collapsible) */}
+          {/* Section 3: 1-Bedroom / 2-Bedroom Housing Cost (Collapsible) */}
           <section className="mt-3 rounded-xl border border-slate-800/90 bg-slate-900/65 p-3">
             <button
               type="button"
@@ -2413,7 +2499,7 @@ export default function App() {
             >
               <span className="flex min-w-0 items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
                 <Home className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span className="truncate">1-Bedroom Housing Cost</span>
+                <span className="truncate">{bedroomTitle} Housing Cost</span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-emerald-200">
@@ -2436,19 +2522,52 @@ export default function App() {
                 id="section-housing"
                 className="mt-3 border-t border-slate-800/70 pt-2.5"
               >
-                {/* Segmented Mode & Currency Toggle Pills */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* Segmented Bedroom, Mode & Currency Toggle Pills */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Bedroom size"
+                    className="grid grid-cols-2 gap-0.5 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-[10px] font-semibold"
+                  >
+                    <button
+                      id="housing-bedrooms-1br"
+                      type="button"
+                      aria-pressed={bedrooms === '1br'}
+                      onClick={() => handleBedroomsChange('1br')}
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
+                        bedrooms === '1br'
+                          ? 'bg-teal-500/20 text-teal-200 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      1 BR
+                    </button>
+                    <button
+                      id="housing-bedrooms-2br"
+                      type="button"
+                      aria-pressed={bedrooms === '2br'}
+                      onClick={() => handleBedroomsChange('2br')}
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
+                        bedrooms === '2br'
+                          ? 'bg-teal-500/20 text-teal-200 shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      2 BR
+                    </button>
+                  </div>
+
                   <div
                     role="group"
                     aria-label="Housing mode"
-                    className="grid grid-cols-2 gap-0.5 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-[11px] font-semibold"
+                    className="grid grid-cols-2 gap-0.5 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-[10px] font-semibold"
                   >
                     <button
                       id="housing-mode-rent"
                       type="button"
                       aria-pressed={housingMode === 'rent'}
                       onClick={() => handleHousingModeChange('rent')}
-                      className={`rounded-md py-1 transition ${
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
                         housingMode === 'rent'
                           ? 'bg-emerald-500/20 text-emerald-200 shadow-sm'
                           : 'text-slate-400 hover:text-slate-200'
@@ -2461,7 +2580,7 @@ export default function App() {
                       type="button"
                       aria-pressed={housingMode === 'buy'}
                       onClick={() => handleHousingModeChange('buy')}
-                      className={`rounded-md py-1 transition ${
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
                         housingMode === 'buy'
                           ? 'bg-emerald-500/20 text-emerald-200 shadow-sm'
                           : 'text-slate-400 hover:text-slate-200'
@@ -2474,14 +2593,14 @@ export default function App() {
                   <div
                     role="group"
                     aria-label="Currency"
-                    className="grid grid-cols-2 gap-0.5 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-[11px] font-semibold"
+                    className="grid grid-cols-2 gap-0.5 rounded-lg border border-slate-800 bg-slate-950/80 p-0.5 text-[10px] font-semibold"
                   >
                     <button
                       id="currency-eur"
                       type="button"
                       aria-pressed={currency === 'EUR'}
                       onClick={() => handleCurrencyChange('EUR')}
-                      className={`rounded-md py-1 transition ${
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
                         currency === 'EUR'
                           ? 'bg-sky-500/20 text-sky-200 shadow-sm'
                           : 'text-slate-400 hover:text-slate-200'
@@ -2494,7 +2613,7 @@ export default function App() {
                       type="button"
                       aria-pressed={currency === 'USD'}
                       onClick={() => handleCurrencyChange('USD')}
-                      className={`rounded-md py-1 transition ${
+                      className={`whitespace-nowrap rounded-md px-1 py-1 transition ${
                         currency === 'USD'
                           ? 'bg-sky-500/20 text-sky-200 shadow-sm'
                           : 'text-slate-400 hover:text-slate-200'
@@ -2513,8 +2632,8 @@ export default function App() {
                       className="font-medium text-slate-300"
                     >
                       {housingMode === 'buy'
-                        ? 'Preferred Avg 1BR Price'
-                        : 'Preferred Avg 1BR Rent'}
+                        ? `Preferred Avg ${bedroomLabel} Price`
+                        : `Preferred Avg ${bedroomLabel} Rent`}
                     </label>
                     <span
                       id="housing-budget-value"
@@ -2559,7 +2678,8 @@ export default function App() {
                     </span>
                   </div>
                   <p className="mt-1 text-[10px] leading-snug text-slate-400">
-                    Highlights areas at or below this typical 1BR average
+                    Highlights areas at or below this typical {bedroomLabel}{' '}
+                    average
                   </p>
                 </div>
 
@@ -2693,8 +2813,8 @@ export default function App() {
                 </div>
 
                 {totalWeight === 0 && (
-                  <p className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
-                    Raise at least one weight above 0% to score regions.
+                  <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    All filters zeroed — raise any slider above to isolate that factor.
                   </p>
                 )}
               </div>
@@ -2810,11 +2930,9 @@ export default function App() {
                               <span>{Math.round(hex.hsrMi)} mi rail</span>
                               <span>·</span>
                               <span className="font-medium text-emerald-300">
-                                Avg 1BR{' '}
+                                Avg {bedroomLabel}{' '}
                                 {formatHexHousingPrice(
-                                  housingMode === 'buy'
-                                    ? hex.buy_1br_eur
-                                    : hex.rent_1br_eur,
+                                  getHexHousingEur(hex, bedrooms, housingMode),
                                   currency,
                                   housingMode,
                                   { compact: housingMode === 'buy' }
@@ -2918,16 +3036,28 @@ export default function App() {
 
               <div className="min-w-0">
                 <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Avg 1BR {housingMode === 'buy' ? 'Buy' : 'Rent'}
+                  Avg {bedroomLabel} {housingMode === 'buy' ? 'Buy' : 'Rent'}
                 </dt>
                 <dd className="mt-0.5 truncate font-semibold tabular-nums text-emerald-300">
                   {formatHexHousingPrice(
-                    housingMode === 'buy'
-                      ? selectedHex.buy_1br_eur
-                      : selectedHex.rent_1br_eur,
+                    getHexHousingEur(selectedHex, bedrooms, housingMode),
                     currency,
                     housingMode
                   )}
+                  <span className="ml-1.5 font-normal text-slate-400">
+                    ·{' '}
+                    {housingMode === 'buy' ? 'Rent ' : 'Buy '}
+                    {formatHexHousingPrice(
+                      getHexHousingEur(
+                        selectedHex,
+                        bedrooms,
+                        housingMode === 'buy' ? 'rent' : 'buy'
+                      ),
+                      currency,
+                      housingMode === 'buy' ? 'rent' : 'buy',
+                      { compact: housingMode === 'rent' }
+                    )}
+                  </span>
                 </dd>
               </div>
 
@@ -3102,15 +3232,15 @@ export default function App() {
             )}
           </div>
 
-          {/* Avg 1-Bedroom Housing Cost Summary (Dual Currency) */}
+          {/* Avg 1-Bedroom / 2-Bedroom Housing Cost Summary (Dual Currency) */}
           {(() => {
             const rentDual = formatHexHousingDualPrice(
-              hoverInfo.object.rent_1br_eur,
+              getHexHousingEur(hoverInfo.object, bedrooms, 'rent'),
               currency,
               'rent'
             );
             const buyDual = formatHexHousingDualPrice(
-              hoverInfo.object.buy_1br_eur,
+              getHexHousingEur(hoverInfo.object, bedrooms, 'buy'),
               currency,
               'buy'
             );
@@ -3127,7 +3257,7 @@ export default function App() {
                         : 'text-slate-400'
                     }`}
                   >
-                    Avg 1BR Rent
+                    Avg {bedroomLabel} Rent
                   </dt>
                   <dd className="text-right tabular-nums">
                     <span
@@ -3155,7 +3285,7 @@ export default function App() {
                         : 'text-slate-400'
                     }`}
                   >
-                    Avg 1BR Buy
+                    Avg {bedroomLabel} Buy
                   </dt>
                   <dd className="text-right tabular-nums">
                     <span

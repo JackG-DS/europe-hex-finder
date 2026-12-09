@@ -1203,8 +1203,8 @@ class HousingCostProvider:
 
     def estimate_housing_costs(
         self, df: pd.DataFrame, cities_zip: Path
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Return integer ``(rent_1br_eur, buy_1br_eur)`` arrays for every hexagon."""
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return integer ``(rent_1br_eur, buy_1br_eur, rent_2br_eur, buy_2br_eur)`` arrays for every hexagon."""
         pli_by_iso2 = self._load_eurostat_pli()
         c_lats, c_lngs, c_pops, c_caps = self._load_urban_cities(cities_zip)
 
@@ -1294,7 +1294,19 @@ class HousingCostProvider:
             )
             * 1000
         ).astype(np.int64)
-        return rent_1br_eur, buy_1br_eur
+
+        urban_rent_intensity = np.clip((urban_boost + metro_rent_boost) / 0.85, 0.0, 1.0)
+        urban_buy_intensity = np.clip((urban_boost + metro_buy_boost) / 0.90, 0.0, 1.0)
+        mult_2br_rent = 1.35 + 0.13 * urban_rent_intensity
+        mult_2br_buy = 1.36 + 0.12 * urban_buy_intensity
+        rent_2br_eur = (
+            np.rint(np.clip(rent_1br_eur * mult_2br_rent, 600.0, 4800.0) / 10.0) * 10.0
+        ).astype(np.int64)
+        buy_2br_eur = (
+            np.rint(np.clip(buy_1br_eur * mult_2br_buy / 1000.0, 100.0, 1100.0)) * 1000
+        ).astype(np.int64)
+
+        return rent_1br_eur, buy_1br_eur, rent_2br_eur, buy_2br_eur
 
 
 def _map_country_values(
@@ -3084,7 +3096,12 @@ def run_pipeline(
     df["sunshine_hours"] = sunshine.estimate_sunshine_hours(df)
 
     df["cost_index"] = cost.estimate_cost_index(df)
-    df["rent_1br_eur"], df["buy_1br_eur"] = housing.estimate_housing_costs(df, cities_zip)
+    (
+        df["rent_1br_eur"],
+        df["buy_1br_eur"],
+        df["rent_2br_eur"],
+        df["buy_2br_eur"],
+    ) = housing.estimate_housing_costs(df, cities_zip)
     df["internet_mbps"] = internet.estimate_internet_mbps(df)
     df["tax_index"] = tax.estimate_tax_index(df)
     df["english_index"] = english.estimate_english_index(df)
@@ -3122,6 +3139,8 @@ def run_pipeline(
         "cost_index",
         "rent_1br_eur",
         "buy_1br_eur",
+        "rent_2br_eur",
+        "buy_2br_eur",
         "internet_mbps",
         "tax_index",
         "english_index",
@@ -3160,6 +3179,8 @@ def run_pipeline(
         "cost_index",
         "rent_1br_eur",
         "buy_1br_eur",
+        "rent_2br_eur",
+        "buy_2br_eur",
         "internet_mbps",
         "tax_index",
         "english_index",
