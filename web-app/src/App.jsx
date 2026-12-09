@@ -296,6 +296,7 @@ export default function App() {
   const [stabilityWeight, setStabilityWeight] = useState(
     DEFAULT_STABILITY_WEIGHT
   );
+  const [housingEnabled, setHousingEnabled] = useState(true);
   const [bedrooms, setBedrooms] = useState(DEFAULT_BEDROOMS);
   const [housingMode, setHousingMode] = useState(DEFAULT_HOUSING_MODE);
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
@@ -623,6 +624,7 @@ export default function App() {
   const scoredHexes = useMemo(() => {
     if (!rawHexes.length) return [];
     const housingOptions = {
+      enabled: housingEnabled,
       bedrooms,
       mode: housingMode,
       currency,
@@ -655,6 +657,7 @@ export default function App() {
     comfortMinC,
     comfortMaxC,
     stabilityWeight,
+    housingEnabled,
     bedrooms,
     housingMode,
     currency,
@@ -962,6 +965,7 @@ export default function App() {
     setComfortMinC(DEFAULT_COMFORT_MIN_C);
     setComfortMaxC(DEFAULT_COMFORT_MAX_C);
     setStabilityWeight(DEFAULT_STABILITY_WEIGHT);
+    setHousingEnabled(true);
     setBedrooms(DEFAULT_BEDROOMS);
     setHousingMode(DEFAULT_HOUSING_MODE);
     setCurrency(DEFAULT_CURRENCY);
@@ -1048,7 +1052,7 @@ export default function App() {
     weights.sunshine +
     weights.tax +
     weights.english +
-    housingWeight;
+    (housingEnabled ? housingWeight : 0);
 
   const activeTargetConfig =
     HOUSING_TARGET_CONFIG[bedrooms][housingMode][currency];
@@ -1201,6 +1205,7 @@ export default function App() {
             comfortMinC,
             comfortMaxC,
             stabilityWeight,
+            housingEnabled,
             bedrooms,
             housingMode,
             currency,
@@ -1216,6 +1221,7 @@ export default function App() {
             comfortMinC,
             comfortMaxC,
             stabilityWeight,
+            housingEnabled,
             bedrooms,
             housingMode,
             currency,
@@ -1451,6 +1457,7 @@ export default function App() {
     comfortMinC,
     comfortMaxC,
     stabilityWeight,
+    housingEnabled,
     bedrooms,
     housingMode,
     currency,
@@ -2488,39 +2495,92 @@ export default function App() {
             )}
           </section>
 
-          {/* Section 3: 1-Bedroom / 2-Bedroom Housing Cost (Collapsible) */}
+          {/* Section 3: 1-Bedroom / 2-Bedroom Housing Cost (Collapsible + On/Off Switch) */}
           <section className="mt-3 rounded-xl border border-slate-800/90 bg-slate-900/65 p-3">
-            <button
-              type="button"
-              onClick={() => toggleSection('housing')}
-              aria-expanded={openSections.housing}
-              aria-controls="section-housing"
-              className="flex w-full items-center justify-between gap-2 text-left"
-            >
-              <span className="flex min-w-0 items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                <Home className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span className="truncate">{bedroomTitle} Housing Cost</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-emerald-200">
-                  ≤{' '}
-                  {formatCurrencyAmount(targetPrice, currency, {
-                    compact: housingMode === 'buy',
-                    suffix: housingMode === 'rent' ? '/mo' : '',
-                  })}
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 text-slate-400 transition-transform ${
-                    openSections.housing ? 'rotate-180' : ''
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => toggleSection('housing')}
+                aria-expanded={openSections.housing}
+                aria-controls="section-housing"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
+                <Home
+                  className={`h-4 w-4 shrink-0 ${
+                    housingEnabled ? 'text-emerald-400' : 'text-slate-500'
                   }`}
                 />
-              </span>
-            </button>
+                <span className="truncate text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  {bedroomTitle} Housing Cost
+                </span>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  id="housing-enabled-toggle"
+                  type="button"
+                  role="switch"
+                  aria-checked={housingEnabled}
+                  aria-label="Toggle Housing Cost filter"
+                  onClick={() => setHousingEnabled((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide transition ${
+                    housingEnabled
+                      ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-800/90 text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full transition ${
+                      housingEnabled ? 'bg-emerald-400' : 'bg-slate-500'
+                    }`}
+                  />
+                  <span>{housingEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <span
+                  className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${
+                    housingEnabled
+                      ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700/80 bg-slate-800/70 text-slate-400'
+                  }`}
+                >
+                  {housingEnabled ? (
+                    <>
+                      ≤{' '}
+                      {formatCurrencyAmount(targetPrice, currency, {
+                        compact: housingMode === 'buy',
+                        suffix: housingMode === 'rent' ? '/mo' : '',
+                      })}
+                    </>
+                  ) : (
+                    'Off'
+                  )}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => toggleSection('housing')}
+                  aria-label="Toggle Housing Cost section"
+                  aria-expanded={openSections.housing}
+                  aria-controls="section-housing"
+                  className="rounded p-0.5 text-slate-400 transition hover:bg-slate-800/80 hover:text-slate-200"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${
+                      openSections.housing ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
 
             {openSections.housing && (
               <div
                 id="section-housing"
-                className="mt-3 border-t border-slate-800/70 pt-2.5"
+                aria-disabled={!housingEnabled}
+                className={`mt-3 border-t border-slate-800/70 pt-2.5 transition-opacity ${
+                  housingEnabled ? '' : 'pointer-events-none select-none opacity-40'
+                }`}
               >
                 {/* Segmented Bedroom, Mode & Currency Toggle Pills */}
                 <div className="grid grid-cols-3 gap-1.5">
@@ -3189,20 +3249,40 @@ export default function App() {
             />
           </div>
 
-          {/* Separated Climate Match, Housing Match & Optional Inspected Month Temperature */}
+          {/* Per-Factor Match Breakdown & Optional Inspected Month Temperature */}
           <div className="mt-2 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-md border border-teal-500/30 bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="inline-flex items-center gap-1 rounded-md border border-teal-500/30 bg-teal-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-teal-200">
                   <span>Climate:</span>
                   <span className="tabular-nums">
                     {Math.round(hoverInfo.object.climateScore * 100)}%
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                    housingEnabled
+                      ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-200'
+                      : 'border-slate-700/80 bg-slate-800/70 text-slate-400'
+                  }`}
+                >
                   <span>Housing:</span>
                   <span className="tabular-nums">
-                    {Math.round((hoverInfo.object.housingScore ?? 0) * 100)}%
+                    {housingEnabled
+                      ? `${Math.round((hoverInfo.object.housingScore ?? 0) * 100)}%`
+                      : 'Off'}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                  <span>Airport:</span>
+                  <span className="tabular-nums">
+                    {Math.round((hoverInfo.object.score_airport ?? 0) * 100)}%
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-200">
+                  <span>HSR:</span>
+                  <span className="tabular-nums">
+                    {Math.round((hoverInfo.object.score_hsr ?? 0) * 100)}%
                   </span>
                 </span>
               </div>
@@ -3271,8 +3351,12 @@ export default function App() {
                     </span>{' '}
                     <span className="text-slate-400">{rentDual.secondary}</span>
                     {housingMode === 'rent' && (
-                      <span className="ml-1 font-semibold text-emerald-300">
-                        • Match: {housingPct}%
+                      <span
+                        className={`ml-1 font-semibold ${
+                          housingEnabled ? 'text-emerald-300' : 'text-slate-400'
+                        }`}
+                      >
+                        • {housingEnabled ? `Match: ${housingPct}%` : 'Off'}
                       </span>
                     )}
                   </dd>
@@ -3299,8 +3383,12 @@ export default function App() {
                     </span>{' '}
                     <span className="text-slate-400">{buyDual.secondary}</span>
                     {housingMode === 'buy' && (
-                      <span className="ml-1 font-semibold text-emerald-300">
-                        • Match: {housingPct}%
+                      <span
+                        className={`ml-1 font-semibold ${
+                          housingEnabled ? 'text-emerald-300' : 'text-slate-400'
+                        }`}
+                      >
+                        • {housingEnabled ? `Match: ${housingPct}%` : 'Off'}
                       </span>
                     )}
                   </dd>

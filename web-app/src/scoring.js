@@ -89,7 +89,7 @@ export const DEFAULT_BEDROOMS = '1br';
 export const BEDROOM_PRICE_SCALE = 1.4;
 export const DEFAULT_HOUSING_MODE = 'rent';
 export const DEFAULT_CURRENCY = 'EUR';
-export const DEFAULT_HOUSING_WEIGHT = 80;
+export const DEFAULT_HOUSING_WEIGHT = 50;
 
 export const HOUSING_TARGET_CONFIG = {
   '1br': {
@@ -237,11 +237,11 @@ export function formatHexHousingDualPrice(
 }
 
 /**
- * One-way monotonic sigmoid affordability curve relative to targetPrice:
- * - ratio <= -0.35 (much cheaper than target): ~0.98 - 1.00
- * - ratio === 0 (right at target average): ~0.75
- * - ratio === +0.20 (20% above target): ~0.36
- * - ratio >= +0.40 (40%+ above target): <= 0.09 (fades into slate gray)
+ * Gentle monotonic sigmoid affordability curve relative to targetPrice:
+ * - ratio <= -0.30 (30% cheaper than target): ~0.87
+ * - ratio === 0 (right at target average): ~0.64
+ * - ratio === +0.25 (25% above target): ~0.37
+ * - ratio >= +0.50 (50%+ above target): <= 0.16 (blends proportionally with other filters)
  */
 export function computeHousingScore(
   hex,
@@ -260,7 +260,7 @@ export function computeHousingScore(
     return 0;
   }
   const ratio = (cost - targetEur) / targetEur;
-  return 1 / (1 + Math.exp(8.5 * (ratio - 0.13)));
+  return 1 / (1 + Math.exp(4.5 * (ratio - 0.13)));
 }
 
 const EARTH_RADIUS_KM = 6371.0088;
@@ -329,7 +329,8 @@ export function computeMatchScore(
   const targetPrice =
     housingOptions.targetPrice ??
     HOUSING_TARGET_CONFIG[bedrooms][housingMode][currency].defaultPrice;
-  const housingWeight = housingOptions.weight ?? 0;
+  const housingEnabled = housingOptions.enabled ?? true;
+  const housingWeight = housingEnabled ? (housingOptions.weight ?? 0) : 0;
   const housingScore = computeHousingScore(
     hex,
     housingMode,
