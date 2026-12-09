@@ -83,19 +83,55 @@ const DECK_CONTAINER_STYLE = {
   width: '100%',
   height: '100%',
   background: 'transparent',
+  touchAction: 'none',
 };
 
-const DECK_CONTROLLER = { doubleClickZoom: true, touchRotate: true };
+const DECK_CONTROLLER_DESKTOP = { doubleClickZoom: true, touchRotate: true };
+const DECK_CONTROLLER_MOBILE = {
+  doubleClickZoom: true,
+  touchRotate: false,
+  dragRotate: false,
+};
 
-const INITIAL_VIEW_STATE = {
+const DESKTOP_INITIAL_VIEW_STATE = {
   longitude: 5.5,
   latitude: 48.5,
-  zoom: 3.35,
-  pitch: 0,
+  zoom: 3.8,
+  pitch: 25,
   bearing: 0,
   minZoom: 2.2,
   maxZoom: 11,
 };
+
+const MOBILE_INITIAL_VIEW_STATE = {
+  longitude: 10.0,
+  latitude: 50.0,
+  zoom: 3.1,
+  pitch: 0,
+  bearing: 0,
+  minZoom: 2.0,
+  maxZoom: 11,
+};
+
+function getInitialViewState(isMobile) {
+  return isMobile ? MOBILE_INITIAL_VIEW_STATE : DESKTOP_INITIAL_VIEW_STATE;
+}
+
+function useIsMobile(breakpoint = 768) {
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < breakpoint
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < breakpoint);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [breakpoint]);
+
+  return isMobile;
+}
 
 const WEIGHT_CONTROLS = [
   {
@@ -237,6 +273,7 @@ function sliderBackground(value, min, max, color) {
 }
 
 export default function App() {
+  const isMobile = useIsMobile(768);
   const [rawHexes, setRawHexes] = useState([]);
   const [bordersGeoJson, setBordersGeoJson] = useState(null);
   const [majorCities, setMajorCities] = useState([]);
@@ -275,7 +312,11 @@ export default function App() {
   const [remoteResults, setRemoteResults] = useState([]);
   const [remoteSearching, setRemoteSearching] = useState(false);
 
-  const [viewState, setViewState] = useState(INITIAL_VIEW_STATE);
+  const [viewState, setViewState] = useState(() =>
+    getInitialViewState(
+      typeof window !== 'undefined' && window.innerWidth < 768
+    )
+  );
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -284,6 +325,8 @@ export default function App() {
   const [hoverInfo, setHoverInfo] = useState(null);
   const [overlayHoverInfo, setOverlayHoverInfo] = useState(null);
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState(false);
+  const [mobileLegendOpen, setMobileLegendOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [activeOverlays, setActiveOverlays] = useState(INITIAL_OVERLAYS);
   const [overlayData, setOverlayData] = useState({
     hsr: null,
@@ -370,7 +413,7 @@ export default function App() {
     };
   }, []);
 
-  // Dismiss city autocomplete dropdown & overlays popover on outside click
+  // Dismiss city autocomplete dropdown & top-right popovers on outside click
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (
@@ -384,6 +427,7 @@ export default function App() {
         !overlaysMenuRef.current.contains(event.target)
       ) {
         setOverlaysMenuOpen(false);
+        setMobileLegendOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -411,15 +455,19 @@ export default function App() {
     }
     probeGl.getExtension('WEBGL_lose_context')?.loseContext();
 
+    const initialView = getInitialViewState(
+      typeof window !== 'undefined' && window.innerWidth < 768
+    );
+
     let map;
     try {
       map = new MapLibreMap({
         container,
         style: MAP_STYLE_URL,
-        center: [INITIAL_VIEW_STATE.longitude, INITIAL_VIEW_STATE.latitude],
-        zoom: INITIAL_VIEW_STATE.zoom,
-        pitch: INITIAL_VIEW_STATE.pitch,
-        bearing: INITIAL_VIEW_STATE.bearing,
+        center: [initialView.longitude, initialView.latitude],
+        zoom: initialView.zoom,
+        pitch: initialView.pitch,
+        bearing: initialView.bearing,
         interactive: false,
         attributionControl: false,
         canvasContextAttributes: {
@@ -745,7 +793,7 @@ export default function App() {
 
       if (nextIso3 === 'ALL') {
         setViewState({
-          ...INITIAL_VIEW_STATE,
+          ...getInitialViewState(isMobile),
           transitionDuration: 1000,
           transitionInterpolator: new FlyToInterpolator(),
         });
@@ -777,25 +825,28 @@ export default function App() {
         }));
       }
     },
-    [countryOptions]
+    [countryOptions, isMobile]
   );
 
-  const flyToHex = useCallback((hexRecord, { preserveFocusedCity = false } = {}) => {
-    setSelectedHexId(hexRecord.hex);
-    if (!preserveFocusedCity) {
-      setFocusedCity((prev) => (prev?.hex === hexRecord.hex ? prev : null));
-    }
-    setViewState((prev) => ({
-      ...prev,
-      longitude: hexRecord.lng,
-      latitude: hexRecord.lat,
-      zoom: Math.max(prev.zoom, 6.8),
-      pitch: 32,
-      bearing: 0,
-      transitionDuration: 1200,
-      transitionInterpolator: new FlyToInterpolator(),
-    }));
-  }, []);
+  const flyToHex = useCallback(
+    (hexRecord, { preserveFocusedCity = false } = {}) => {
+      setSelectedHexId(hexRecord.hex);
+      if (!preserveFocusedCity) {
+        setFocusedCity((prev) => (prev?.hex === hexRecord.hex ? prev : null));
+      }
+      setViewState((prev) => ({
+        ...prev,
+        longitude: hexRecord.lng,
+        latitude: hexRecord.lat,
+        zoom: Math.max(prev.zoom, isMobile ? 6.2 : 6.8),
+        pitch: isMobile ? 0 : 32,
+        bearing: 0,
+        transitionDuration: 1200,
+        transitionInterpolator: new FlyToInterpolator(),
+      }));
+    },
+    [isMobile]
+  );
 
   const handleSelectCity = useCallback(
     (city) => {
@@ -817,9 +868,22 @@ export default function App() {
       setSearchFocused(false);
       setActiveResultIdx(0);
       setRemoteResults([]);
+      if (isMobile) {
+        setMobileSheetOpen(false);
+      }
       flyToHex(hexRecord, { preserveFocusedCity: true });
     },
-    [scoredHexesById, selectedCountryIso3, flyToHex]
+    [scoredHexesById, selectedCountryIso3, flyToHex, isMobile]
+  );
+
+  const handleSelectTopRegion = useCallback(
+    (hexRecord) => {
+      flyToHex(hexRecord);
+      if (isMobile) {
+        setMobileSheetOpen(false);
+      }
+    },
+    [flyToHex, isMobile]
   );
 
   const handleSearchInputChange = useCallback((val) => {
@@ -873,11 +937,11 @@ export default function App() {
     setSelectedHexId(null);
     setFocusedCity(null);
     setViewState({
-      ...INITIAL_VIEW_STATE,
+      ...getInitialViewState(isMobile),
       transitionDuration: 1000,
       transitionInterpolator: new FlyToInterpolator(),
     });
-  }, []);
+  }, [isMobile]);
 
   const resetPreferences = useCallback(() => {
     setWeights(DEFAULT_WEIGHTS);
@@ -1008,34 +1072,53 @@ export default function App() {
     );
   }, []);
 
-  const handleDeckHover = useCallback((info) => {
-    if (!info?.object) {
-      setHoverInfo(null);
-      setOverlayHoverInfo(null);
-      return;
-    }
-    const layerId = info.layer?.id || '';
-    if (layerId === 'europe-h3-layer') {
-      setHoverInfo({ object: info.object, x: info.x, y: info.y });
-      setOverlayHoverInfo(null);
-    } else if (
-      layerId === 'overlay-airports' ||
-      layerId === 'overlay-ikea' ||
-      layerId === 'overlay-hsr' ||
-      layerId === 'overlay-ferries'
-    ) {
-      setOverlayHoverInfo({
-        layerId,
-        object: info.object,
-        x: info.x,
-        y: info.y,
-      });
-      setHoverInfo(null);
-    } else {
-      setHoverInfo(null);
-      setOverlayHoverInfo(null);
-    }
-  }, []);
+  const handleDeckHover = useCallback(
+    (info) => {
+      if (isMobile) return;
+      if (!info?.object) {
+        setHoverInfo(null);
+        setOverlayHoverInfo(null);
+        return;
+      }
+      const layerId = info.layer?.id || '';
+      if (layerId === 'europe-h3-layer') {
+        setHoverInfo({ object: info.object, x: info.x, y: info.y });
+        setOverlayHoverInfo(null);
+      } else if (
+        layerId === 'overlay-airports' ||
+        layerId === 'overlay-ikea' ||
+        layerId === 'overlay-hsr' ||
+        layerId === 'overlay-ferries'
+      ) {
+        setOverlayHoverInfo({
+          layerId,
+          object: info.object,
+          x: info.x,
+          y: info.y,
+        });
+        setHoverInfo(null);
+      } else {
+        setHoverInfo(null);
+        setOverlayHoverInfo(null);
+      }
+    },
+    [isMobile]
+  );
+
+  const handleDeckClick = useCallback(
+    (info) => {
+      if (info?.object && info.layer?.id === 'europe-h3-layer') {
+        setOverlaysMenuOpen(false);
+        setMobileLegendOpen(false);
+        setHoverInfo(null);
+        flyToHex(info.object);
+      } else if (!info?.object) {
+        setSelectedHexId(null);
+        setFocusedCity(null);
+      }
+    },
+    [flyToHex]
+  );
 
   const layers = useMemo(() => {
     if (!filteredHexes.length) return [];
@@ -1062,13 +1145,8 @@ export default function App() {
               : [15, 23, 42, 110],
         lineWidthUnits: 'pixels',
         getLineWidth: (d) => (d.hex === selectedHexId ? 3.0 : 0.75),
-        autoHighlight: true,
+        autoHighlight: !isMobile,
         highlightColor: [255, 255, 255, 75],
-        onClick: (info) => {
-          if (info.object) {
-            flyToHex(info.object);
-          }
-        },
         updateTriggers: {
           getFillColor: [
             mapMode,
@@ -1329,7 +1407,7 @@ export default function App() {
     housingWeight,
     selectedCountryIso3,
     selectedHexId,
-    flyToHex,
+    isMobile,
   ]);
 
   const activeOverlaysCount = Object.values(activeOverlays).filter(Boolean).length;
@@ -1377,6 +1455,11 @@ export default function App() {
     return { left: `${left}px`, top: `${top}px` };
   }, [overlayHoverInfo]);
 
+  const selectedHex = useMemo(
+    () => (selectedHexId ? scoredHexesById.get(selectedHexId) || null : null),
+    [selectedHexId, scoredHexesById]
+  );
+
   const inspectedMonthTempC = hoverInfo?.object
     ? (hoverInfo.object.monthly_temps?.[actualTempMonth] ??
       hoverInfo.object.avg_temp_c)
@@ -1388,10 +1471,179 @@ export default function App() {
     ? (hoverInfo.object.monthly_tmax_c?.[actualTempMonth] ?? null)
     : null;
 
+  const selectedMonthTempC = selectedHex
+    ? (selectedHex.monthly_temps?.[actualTempMonth] ?? selectedHex.avg_temp_c)
+    : null;
+  const selectedMonthLowC = selectedHex
+    ? (selectedHex.monthly_tmin_c?.[actualTempMonth] ?? null)
+    : null;
+  const selectedMonthHighC = selectedHex
+    ? (selectedHex.monthly_tmax_c?.[actualTempMonth] ?? null)
+    : null;
+
+  const overlaysPopover = (
+    <div
+      id="map-overlays-panel"
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      className="w-[min(272px,calc(100vw-1.5rem))] rounded-xl border border-slate-800/90 bg-slate-950/96 p-3 shadow-2xl backdrop-blur-xl"
+    >
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          Vector Layers
+        </span>
+        {activeOverlaysCount > 0 && (
+          <button
+            type="button"
+            onClick={clearAllOverlays}
+            className="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+          >
+            Clear all
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        {OVERLAY_CONFIGS.map(({ key, label, swatchStyle }) => {
+          const enabled = activeOverlays[key];
+          const isLoading = Boolean(overlayLoading[key]);
+          return (
+            <label
+              key={key}
+              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                enabled
+                  ? 'border-emerald-500/40 bg-emerald-500/12 text-slate-100'
+                  : 'border-slate-800/70 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={() => toggleOverlay(key)}
+                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-emerald-500"
+                />
+                <span
+                  aria-hidden="true"
+                  style={swatchStyle}
+                  className="inline-block h-3 w-3 shrink-0 rounded-full"
+                />
+                <span className="truncate font-medium">{label}</span>
+              </span>
+              {isLoading && (
+                <span className="shrink-0 text-[10px] text-slate-400">…</span>
+              )}
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const legendCardContent = (
+    <>
+      {/* Segmented Mode Toggle */}
+      <div
+        role="tablist"
+        aria-label="Map coloring mode"
+        className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[11px] font-semibold"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mapMode === 'match'}
+          onClick={() => setMapMode('match')}
+          className={`rounded-md py-1 transition ${
+            mapMode === 'match'
+              ? 'bg-emerald-500/20 text-emerald-200 shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Match Score
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mapMode === 'temp'}
+          onClick={() => setMapMode('temp')}
+          className={`rounded-md py-1 transition ${
+            mapMode === 'temp'
+              ? 'bg-amber-500/20 text-amber-200 shadow-sm'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Actual Temp (°{tempUnit})
+        </button>
+      </div>
+
+      {mapMode === 'match' ? (
+        <div className="mt-2.5">
+          <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <span>0% Low</span>
+            <span>50% Moderate</span>
+            <span>100% Ideal</span>
+          </div>
+          <div
+            className="h-2 w-full rounded-full"
+            style={{
+              background:
+                'linear-gradient(to right, rgba(71,85,105,0.22) 0%, rgba(45,212,191,0.72) 50%, rgba(16,185,129,0.95) 100%)',
+            }}
+          />
+        </div>
+      ) : (
+        <div className="mt-2.5">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="flex items-center gap-1">
+              <Calendar className="h-3 w-3 text-amber-400" />
+              <span>{MONTH_FULL_NAMES[actualTempMonth]} Mean</span>
+            </span>
+            <span className="text-slate-500">Thermal Scale</span>
+          </div>
+
+          <div className="mb-2 grid grid-cols-6 gap-1">
+            {MONTH_LABELS.map((label, idx) => {
+              const active = actualTempMonth === idx;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setActualTempMonth(idx)}
+                  aria-pressed={active}
+                  className={`rounded border py-0.5 text-[10px] font-medium transition ${
+                    active
+                      ? 'border-amber-400/70 bg-amber-500/20 font-semibold text-amber-200'
+                      : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mb-1 flex items-center justify-between text-[10px] font-medium tabular-nums text-slate-400">
+            <span>≤{formatTemp(5, tempUnit, 0)}</span>
+            <span>{formatTemp(18, tempUnit, 0)}</span>
+            <span>{formatTemp(26, tempUnit, 0)}</span>
+            <span>≥{formatTemp(33, tempUnit, 0)}</span>
+          </div>
+          <div
+            className="h-2 w-full rounded-full"
+            style={{
+              background:
+                'linear-gradient(to right, rgb(59,130,246) 0%, rgb(34,197,94) 46%, rgb(245,158,11) 75%, rgb(239,68,68) 100%)',
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div
       className="overflow-hidden bg-slate-950 text-slate-100 select-none"
-      style={{ position: 'fixed', inset: 0, width: '100vw', height: '100vh' }}
+      style={{ position: 'fixed', inset: 0, width: '100vw', height: '100dvh' }}
     >
       {/* MapLibre GL JS Basemap */}
       <div
@@ -1416,17 +1668,20 @@ export default function App() {
           height: '100%',
           zIndex: 1,
           background: 'transparent',
+          touchAction: 'none',
         }}
       >
         <DeckGL
           width="100%"
           height="100%"
+          touchAction="none"
           viewState={viewState}
           onViewStateChange={handleViewStateChange}
           onHover={handleDeckHover}
+          onClick={handleDeckClick}
           onError={handleDeckError}
           deviceProps={DECK_DEVICE_PROPS}
-          controller={DECK_CONTROLLER}
+          controller={isMobile ? DECK_CONTROLLER_MOBILE : DECK_CONTROLLER_DESKTOP}
           layers={layers}
           getCursor={({ isHovering, isDragging }) =>
             isDragging ? 'grabbing' : isHovering ? 'pointer' : 'grab'
@@ -1439,7 +1694,7 @@ export default function App() {
       {mapRenderError && (
         <div
           role="alert"
-          className="pointer-events-auto absolute top-4 left-1/2 z-30 flex max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border border-rose-500/40 bg-slate-950/95 px-4 py-3 text-xs text-rose-100 shadow-2xl backdrop-blur-xl"
+          className="pointer-events-auto absolute top-4 left-1/2 z-40 flex w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-xl border border-rose-500/40 bg-slate-950/95 px-4 py-3 text-xs text-rose-100 shadow-2xl backdrop-blur-xl"
         >
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-rose-300">
@@ -1473,95 +1728,109 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Right Collapsible Map Overlays Control Pill */}
+      {/* Top-Right Controls: Desktop Overlays Pill OR Mobile Compact Layers + Legend Pills */}
       <div
         ref={overlaysMenuRef}
-        className="pointer-events-auto absolute top-4 right-4 z-20 flex flex-col items-end gap-2"
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className={
+          isMobile
+            ? 'pointer-events-auto fixed top-[max(0.75rem,env(safe-area-inset-top))] right-3 z-30 flex flex-col items-end gap-2'
+            : 'pointer-events-auto absolute top-4 right-4 z-30 flex flex-col items-end gap-2'
+        }
       >
-        <button
-          id="map-overlays-toggle"
-          type="button"
-          onClick={() => setOverlaysMenuOpen((prev) => !prev)}
-          aria-expanded={overlaysMenuOpen}
-          aria-controls="map-overlays-panel"
-          className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2 text-xs font-semibold text-slate-100 shadow-2xl backdrop-blur-xl transition hover:border-emerald-500/50 hover:bg-slate-900"
-        >
-          <Layers className="h-4 w-4 text-emerald-400" />
-          <span>Map Overlays</span>
-          {activeOverlaysCount > 0 && (
-            <span className="rounded-md border border-emerald-500/40 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-200">
-              {activeOverlaysCount}
-            </span>
-          )}
-          <ChevronDown
-            className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-              overlaysMenuOpen ? 'rotate-180' : ''
-            }`}
-          />
-        </button>
-
-        {overlaysMenuOpen && (
-          <div
-            id="map-overlays-panel"
-            className="w-[264px] rounded-xl border border-slate-800/90 bg-slate-950/94 p-3 shadow-2xl backdrop-blur-xl"
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Vector Layers
-              </span>
+        {isMobile ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              id="mobile-overlays-toggle"
+              type="button"
+              onClick={() => {
+                setOverlaysMenuOpen((prev) => !prev);
+                setMobileLegendOpen(false);
+              }}
+              aria-expanded={overlaysMenuOpen}
+              aria-controls="map-overlays-panel"
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold shadow-xl backdrop-blur-xl transition ${
+                overlaysMenuOpen
+                  ? 'border-emerald-500/60 bg-slate-900 text-emerald-200'
+                  : 'border-slate-700/80 bg-slate-950/90 text-slate-100'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Layers</span>
               {activeOverlaysCount > 0 && (
-                <button
-                  type="button"
-                  onClick={clearAllOverlays}
-                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
-                >
-                  Clear all
-                </button>
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-emerald-200">
+                  {activeOverlaysCount}
+                </span>
               )}
-            </div>
+            </button>
+            <button
+              id="mobile-legend-toggle"
+              type="button"
+              onClick={() => {
+                setMobileLegendOpen((prev) => !prev);
+                setOverlaysMenuOpen(false);
+              }}
+              aria-expanded={mobileLegendOpen}
+              aria-controls="mobile-legend-panel"
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold shadow-xl backdrop-blur-xl transition ${
+                mobileLegendOpen
+                  ? 'border-emerald-500/60 bg-slate-900 text-emerald-200'
+                  : 'border-slate-700/80 bg-slate-950/90 text-slate-100'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block h-2.5 w-2.5 rounded-full ${
+                  mapMode === 'temp' ? 'bg-amber-400' : 'bg-emerald-400'
+                }`}
+              />
+              <span>Legend</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            id="map-overlays-toggle"
+            type="button"
+            onClick={() => setOverlaysMenuOpen((prev) => !prev)}
+            aria-expanded={overlaysMenuOpen}
+            aria-controls="map-overlays-panel"
+            className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3.5 py-2 text-xs font-semibold text-slate-100 shadow-2xl backdrop-blur-xl transition hover:border-emerald-500/50 hover:bg-slate-900"
+          >
+            <Layers className="h-4 w-4 text-emerald-400" />
+            <span>Map Overlays</span>
+            {activeOverlaysCount > 0 && (
+              <span className="rounded-md border border-emerald-500/40 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-emerald-200">
+                {activeOverlaysCount}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                overlaysMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        )}
 
-            <div className="space-y-1.5">
-              {OVERLAY_CONFIGS.map(({ key, label, swatchStyle }) => {
-                const enabled = activeOverlays[key];
-                const isLoading = Boolean(overlayLoading[key]);
-                return (
-                  <label
-                    key={key}
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
-                      enabled
-                        ? 'border-emerald-500/40 bg-emerald-500/12 text-slate-100'
-                        : 'border-slate-800/70 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        onChange={() => toggleOverlay(key)}
-                        className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 accent-emerald-500"
-                      />
-                      <span
-                        aria-hidden="true"
-                        style={swatchStyle}
-                        className="inline-block h-3 w-3 shrink-0 rounded-full"
-                      />
-                      <span className="truncate font-medium">{label}</span>
-                    </span>
-                    {isLoading && (
-                      <span className="shrink-0 text-[10px] text-slate-400">
-                        …
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
+        {overlaysMenuOpen && overlaysPopover}
+
+        {isMobile && mobileLegendOpen && (
+          <div
+            id="mobile-legend-panel"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="w-[min(284px,calc(100vw-1.5rem))] rounded-xl border border-slate-800/90 bg-slate-950/96 p-3 shadow-2xl backdrop-blur-xl"
+          >
+            {legendCardContent}
+            <p className="mt-2 border-t border-slate-800/70 pt-1.5 text-[10px] text-slate-400">
+              © OpenFreeMap · OSM · Open-Meteo · WorldClim · GeoNames
+            </p>
           </div>
         )}
       </div>
 
-      {/* Collapsed Sidebar Toggle Button */}
-      {!sidebarOpen && (
+      {/* Collapsed Sidebar Toggle Button (Desktop Only) */}
+      {!isMobile && !sidebarOpen && (
         <button
           type="button"
           onClick={() => setSidebarOpen(true)}
@@ -1572,11 +1841,89 @@ export default function App() {
         </button>
       )}
 
-      {/* Floating Dark-Mode Sidebar */}
-      {sidebarOpen && (
-        <aside className="sidebar-scroll absolute top-4 left-4 bottom-4 z-20 flex w-[382px] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-2xl border border-slate-800/80 bg-slate-950/85 p-4 shadow-2xl backdrop-blur-xl">
-          {/* Header */}
-          <div className="border-b border-slate-800/80 pb-3">
+      {/* Mobile Collapsed Bottom Sheet Grab Bar */}
+      {isMobile && !mobileSheetOpen && (
+        <div
+          id="mobile-collapsed-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 rounded-t-2xl border-t border-slate-700/80 bg-slate-950/95 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSheetOpen(true);
+              setOverlaysMenuOpen(false);
+              setMobileLegendOpen(false);
+            }}
+            aria-label="Expand filters drawer"
+            className="mx-auto mb-2 flex w-24 justify-center py-0.5"
+          >
+            <span className="h-1 w-10 rounded-full bg-slate-600/80" />
+          </button>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
+                <Hexagon className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-white">
+                  Europe Hex Finder
+                </h1>
+                <p className="truncate text-[11px] text-slate-400">
+                  {loading
+                    ? 'Loading H3 grid…'
+                    : `${filteredHexes.length.toLocaleString()} regions · ${topMatchSummary}`}
+                </p>
+              </div>
+            </div>
+            <button
+              id="mobile-open-filters"
+              type="button"
+              onClick={() => {
+                setMobileSheetOpen(true);
+                setOverlaysMenuOpen(false);
+                setMobileLegendOpen(false);
+              }}
+              className="flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-200 shadow-lg transition active:scale-95 hover:bg-emerald-500/30"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Adjust Filters</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Desktop Sidebar OR Expanded Mobile Bottom Sheet Drawer */}
+      {((!isMobile && sidebarOpen) || (isMobile && mobileSheetOpen)) && (
+        <aside
+          id={isMobile ? 'mobile-filter-sheet' : 'desktop-filter-sidebar'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className={
+            isMobile
+              ? 'pointer-events-auto fixed inset-x-0 bottom-0 z-30 flex h-[72dvh] max-h-[72dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-slate-700/80 bg-slate-950/96 shadow-2xl backdrop-blur-xl'
+              : 'sidebar-scroll absolute top-4 left-4 bottom-4 z-20 flex w-[382px] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-2xl border border-slate-800/80 bg-slate-950/85 p-4 shadow-2xl backdrop-blur-xl'
+          }
+        >
+          {/* Header (Sticky top on mobile sheet) */}
+          <div
+            className={
+              isMobile
+                ? 'shrink-0 border-b border-slate-800/80 bg-slate-950/96 px-4 pt-2 pb-3'
+                : 'border-b border-slate-800/80 pb-3'
+            }
+          >
+            {isMobile && (
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Collapse filters drawer"
+                className="mx-auto mb-2 flex w-24 justify-center py-0.5"
+              >
+                <span className="h-1 w-10 rounded-full bg-slate-600/80" />
+              </button>
+            )}
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
@@ -1635,14 +1982,16 @@ export default function App() {
                 >
                   <Compass className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(false)}
-                  title="Collapse sidebar"
-                  className="rounded-lg border border-slate-800 bg-slate-900/80 p-1.5 text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white md:hidden"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                {isMobile && (
+                  <button
+                    id="mobile-sheet-done"
+                    type="button"
+                    onClick={() => setMobileSheetOpen(false)}
+                    className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
+                  >
+                    Done / View Map
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1677,6 +2026,14 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          <div
+            className={
+              isMobile
+                ? 'mobile-sheet-scroll flex-1 overflow-y-auto px-4 pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+                : 'contents'
+            }
+          >
 
           {/* Section 1: Search & Country Filter (Collapsible) */}
           <section className="mt-3 rounded-xl border border-slate-800/90 bg-slate-900/65 p-3">
@@ -2397,7 +2754,7 @@ export default function App() {
                         <li key={hex.hex}>
                           <button
                             type="button"
-                            onClick={() => flyToHex(hex)}
+                            onClick={() => handleSelectTopRegion(hex)}
                             className={`w-full rounded-xl border p-2.5 text-left transition ${
                               isSelected
                                 ? 'border-emerald-400/70 bg-emerald-500/10 shadow-lg shadow-emerald-950/30'
@@ -2473,126 +2830,192 @@ export default function App() {
               </div>
             )}
           </section>
+          </div>
         </aside>
       )}
 
-      {/* Interactive Map Legend with [ Match Score ] | [ Actual Temp ] Toggle */}
-      <div className="pointer-events-auto absolute right-4 bottom-4 z-10 flex flex-col items-end gap-1.5">
-        <div className="w-[268px] rounded-xl border border-slate-800/80 bg-slate-950/90 p-2.5 shadow-xl backdrop-blur-xl">
-          {/* Segmented Mode Toggle */}
+      {/* Selected Region Card (Tap on mobile or Click on desktop) */}
+      {selectedHex &&
+        (!isMobile || !mobileSheetOpen) &&
+        (isMobile || !overlaysMenuOpen) && (
           <div
-            role="tablist"
-            aria-label="Map coloring mode"
-            className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[11px] font-semibold"
+            id="selected-hex-card"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className={
+              isMobile
+                ? 'pointer-events-auto fixed inset-x-3 bottom-[calc(86px+env(safe-area-inset-bottom))] z-20 rounded-2xl border border-emerald-500/45 bg-slate-950/95 p-3 text-xs shadow-2xl backdrop-blur-xl'
+                : 'pointer-events-auto absolute top-16 right-4 z-20 w-[348px] rounded-2xl border border-emerald-500/45 bg-slate-950/94 p-3.5 text-xs shadow-2xl backdrop-blur-xl'
+            }
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mapMode === 'match'}
-              onClick={() => setMapMode('match')}
-              className={`rounded-md py-1 transition ${
-                mapMode === 'match'
-                  ? 'bg-emerald-500/20 text-emerald-200 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Match Score
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mapMode === 'temp'}
-              onClick={() => setMapMode('temp')}
-              className={`rounded-md py-1 transition ${
-                mapMode === 'temp'
-                  ? 'bg-amber-500/20 text-amber-200 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Actual Temp (°{tempUnit})
-            </button>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <p className="truncate text-sm font-semibold text-white">
+                    {selectedHex.country}
+                  </p>
+                  <span
+                    className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${formatScoreBadgeClasses(
+                      selectedHex.matchScore
+                    )}`}
+                  >
+                    {Math.round(selectedHex.matchScore * 100)}%
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate pl-5 text-[11px] font-medium text-slate-300">
+                  {selectedHex.region_label}
+                </p>
+              </div>
+              <button
+                id="close-selected-hex"
+                type="button"
+                onClick={() => {
+                  setSelectedHexId(null);
+                  setFocusedCity(null);
+                }}
+                aria-label="Close selected region"
+                className="shrink-0 rounded-lg border border-slate-800 bg-slate-900/80 p-1 text-slate-400 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl border border-slate-800/80 bg-slate-900/65 p-2.5 text-[11px]">
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Coldest Month
+                </dt>
+                <dd className="mt-0.5 truncate font-semibold tabular-nums text-sky-300">
+                  {MONTH_LABELS[selectedHex.extremes.minMonthIdx]}:{' '}
+                  {formatTemp(selectedHex.extremes.minTempC, tempUnit)}
+                  {selectedHex.extremes.coldestLowC !== null && (
+                    <span className="font-normal text-sky-200/80">
+                      {' '}
+                      (low ~
+                      {formatTemp(selectedHex.extremes.coldestLowC, tempUnit)})
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Warmest Month
+                </dt>
+                <dd className="mt-0.5 truncate font-semibold tabular-nums text-amber-300">
+                  {MONTH_LABELS[selectedHex.extremes.maxMonthIdx]}:{' '}
+                  {formatTemp(selectedHex.extremes.maxTempC, tempUnit)}
+                  {selectedHex.extremes.warmestHighC !== null && (
+                    <span className="font-normal text-amber-200/80">
+                      {' '}
+                      (high ~
+                      {formatTemp(selectedHex.extremes.warmestHighC, tempUnit)})
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Avg 1BR {housingMode === 'buy' ? 'Buy' : 'Rent'}
+                </dt>
+                <dd className="mt-0.5 truncate font-semibold tabular-nums text-emerald-300">
+                  {formatHexHousingPrice(
+                    housingMode === 'buy'
+                      ? selectedHex.buy_1br_eur
+                      : selectedHex.rent_1br_eur,
+                    currency,
+                    housingMode
+                  )}
+                </dd>
+              </div>
+
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {mapMode === 'temp'
+                    ? `${MONTH_LABELS[actualTempMonth]} Temp`
+                    : 'Annual Mean'}
+                </dt>
+                <dd className="mt-0.5 truncate font-medium tabular-nums text-slate-100">
+                  {mapMode === 'temp' && selectedMonthTempC !== null ? (
+                    <>
+                      {formatTemp(selectedMonthTempC, tempUnit)}
+                      {selectedMonthLowC !== null &&
+                        selectedMonthHighC !== null && (
+                          <span className="text-slate-400">
+                            {' '}
+                            ({formatTemp(selectedMonthLowC, tempUnit, 0)}/
+                            {formatTemp(selectedMonthHighC, tempUnit, 0)})
+                          </span>
+                        )}
+                    </>
+                  ) : (
+                    <>
+                      {formatTemp(selectedHex.avg_temp_c, tempUnit)}{' '}
+                      <span className="text-slate-400">
+                        · {selectedHex.sunshine_hours.toLocaleString()}h
+                      </span>
+                    </>
+                  )}
+                </dd>
+              </div>
+
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Nearest Airport
+                </dt>
+                <dd className="mt-0.5 flex items-center gap-1 font-medium tabular-nums text-slate-200">
+                  <span className="truncate">
+                    {selectedHex.nearest_airport_iata ||
+                      selectedHex.nearest_airport}
+                  </span>
+                  <span className="shrink-0 text-slate-400">
+                    · {selectedHex.airportMi.toFixed(0)} mi
+                  </span>
+                </dd>
+              </div>
+
+              <div className="min-w-0">
+                <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Nearest HSR
+                </dt>
+                <dd className="mt-0.5 flex items-center gap-1 font-medium tabular-nums text-slate-200">
+                  <span className="truncate">{selectedHex.nearest_hsr}</span>
+                  <span className="shrink-0 text-slate-400">
+                    · {selectedHex.hsrMi.toFixed(0)} mi
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+
+      {/* Interactive Map Legend with [ Match Score ] | [ Actual Temp ] Toggle (Desktop) */}
+      {!isMobile && (
+        <div className="pointer-events-auto absolute right-4 bottom-4 z-10 flex flex-col items-end gap-1.5">
+          <div className="w-[268px] rounded-xl border border-slate-800/80 bg-slate-950/90 p-2.5 shadow-xl backdrop-blur-xl">
+            {legendCardContent}
           </div>
 
-          {mapMode === 'match' ? (
-            <div className="mt-2.5">
-              <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                <span>0% Low</span>
-                <span>50% Moderate</span>
-                <span>100% Ideal</span>
-              </div>
-              <div
-                className="h-2 w-full rounded-full"
-                style={{
-                  background:
-                    'linear-gradient(to right, rgba(71,85,105,0.22) 0%, rgba(45,212,191,0.72) 50%, rgba(16,185,129,0.95) 100%)',
-                }}
-              />
-            </div>
-          ) : (
-            <div className="mt-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                <span className="flex items-center gap-1">
-                  <Calendar className="h-3 w-3 text-amber-400" />
-                  <span>{MONTH_FULL_NAMES[actualTempMonth]} Mean</span>
-                </span>
-                <span className="text-slate-500">Thermal Scale</span>
-              </div>
-
-              <div className="mb-2 grid grid-cols-6 gap-1">
-                {MONTH_LABELS.map((label, idx) => {
-                  const active = actualTempMonth === idx;
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => setActualTempMonth(idx)}
-                      aria-pressed={active}
-                      className={`rounded border py-0.5 text-[10px] font-medium transition ${
-                        active
-                          ? 'border-amber-400/70 bg-amber-500/20 font-semibold text-amber-200'
-                          : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mb-1 flex items-center justify-between text-[10px] font-medium tabular-nums text-slate-400">
-                <span>≤{formatTemp(5, tempUnit, 0)}</span>
-                <span>{formatTemp(18, tempUnit, 0)}</span>
-                <span>{formatTemp(26, tempUnit, 0)}</span>
-                <span>≥{formatTemp(33, tempUnit, 0)}</span>
-              </div>
-              <div
-                className="h-2 w-full rounded-full"
-                style={{
-                  background:
-                    'linear-gradient(to right, rgb(59,130,246) 0%, rgb(34,197,94) 46%, rgb(245,158,11) 75%, rgb(239,68,68) 100%)',
-                }}
-              />
-            </div>
-          )}
+          <div className="max-w-[calc(100vw-424px)] rounded-lg border border-slate-800/60 bg-slate-950/75 px-2.5 py-1 text-right text-[10px] text-slate-400 backdrop-blur-md">
+            ©{' '}
+            <a
+              href="https://openfreemap.org/"
+              target="_blank"
+              rel="noreferrer"
+              className="underline decoration-slate-600 hover:text-slate-200"
+            >
+              OpenFreeMap
+            </a>{' '}
+            · OpenStreetMap · Open-Meteo · WorldClim · Natural Earth ·
+            OurAirports · GeoNames
+          </div>
         </div>
+      )}
 
-        <div className="rounded-lg border border-slate-800/60 bg-slate-950/75 px-2.5 py-1 text-[10px] text-slate-400 backdrop-blur-md">
-          ©{' '}
-          <a
-            href="https://openfreemap.org/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline decoration-slate-600 hover:text-slate-200"
-          >
-            OpenFreeMap
-          </a>{' '}
-          · OpenStreetMap · Open-Meteo · WorldClim · Natural Earth · OurAirports
-          · GeoNames
-        </div>
-      </div>
-
-      {/* Hover Tooltip */}
-      {hoverInfo?.object && (
+      {/* Hover Tooltip (Desktop Only) */}
+      {!isMobile && hoverInfo?.object && (
         <div
           style={tooltipStyle}
           className="pointer-events-none absolute z-30 w-[364px] rounded-xl border border-slate-700/80 bg-slate-950/94 p-3.5 text-xs shadow-2xl backdrop-blur-xl"
@@ -2952,8 +3375,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Overlay Hover Tooltip */}
-      {overlayHoverInfo?.object && (
+      {/* Overlay Hover Tooltip (Desktop Only) */}
+      {!isMobile && overlayHoverInfo?.object && (
         <div
           style={overlayTooltipStyle}
           className="pointer-events-none absolute z-30 max-w-[260px] rounded-xl border border-slate-700/80 bg-slate-950/94 px-3 py-2 text-xs shadow-2xl backdrop-blur-xl"
